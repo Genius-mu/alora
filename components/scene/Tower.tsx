@@ -223,9 +223,9 @@ export default function Tower({
 
       const m = r.glass[i];
       const u = m.userData.uniforms as GlassUniforms;
-      u.uGlow.value = a.glow[i] * 1.5;
+      u.uGlow.value = a.glow[i] * 1.8;
       u.uLit.value = lit;
-      m.opacity = Math.min(1, rc * 1.4) * (1 - a.focus * 0.58 * (1 - a.glow[i]));
+      m.opacity = Math.min(1, rc * 1.4) * (1 - a.focus * 0.5 * (1 - a.glow[i]));
     }
 
     // podium pool + crown respond to the amenities panel and to dusk

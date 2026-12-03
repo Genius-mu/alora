@@ -78,8 +78,8 @@ export function createFacadeTextures(): FacadeTextures {
 
       // spandrel: opaque fritted band that hides the slab edge
       const sp = a.createLinearGradient(0, y + rowH - spandrel, 0, y + rowH);
-      sp.addColorStop(0, "#56625f");
-      sp.addColorStop(1, "#414b4a");
+      sp.addColorStop(0, "#3f4a49");
+      sp.addColorStop(1, "#30393a");
       a.fillStyle = sp;
       a.fillRect(gx, y + rowH - spandrel + 2, gw, spandrel - 4);
 
@@ -91,21 +91,21 @@ export function createFacadeTextures(): FacadeTextures {
         return `#${col.getHexString()}`;
       };
       const g = a.createLinearGradient(0, gy, 0, gy + gh);
-      if (roll < 0.22) {
+      if (roll < 0.2) {
         // sheer curtains drawn
-        g.addColorStop(0, shade("#d2cdc1"));
-        g.addColorStop(1, shade("#bcb8ad"));
-      } else if (roll < 0.4) {
+        g.addColorStop(0, shade("#b7b2a6"));
+        g.addColorStop(1, shade("#a29e93"));
+      } else if (roll < 0.42) {
         // deep interior
-        g.addColorStop(0, shade("#5f7477"));
-        g.addColorStop(1, shade("#748a8c"));
+        g.addColorStop(0, shade("#33464a"));
+        g.addColorStop(1, shade("#435659"));
       } else {
-        g.addColorStop(0, shade("#88a2a6"));
-        g.addColorStop(1, shade("#a4bcbf"));
+        g.addColorStop(0, shade("#4c6468"));
+        g.addColorStop(1, shade("#617a7d"));
       }
       a.fillStyle = g;
       a.fillRect(gx, gy, gw, gh);
-      if (roll < 0.22) {
+      if (roll < 0.2) {
         // curtain folds
         a.globalAlpha = 0.12;
         a.fillStyle = "#6d675c";
@@ -118,7 +118,7 @@ export function createFacadeTextures(): FacadeTextures {
       const warm = Math.floor(rand() * 255);
       const level = lit ? (rand() < 0.3 ? 0.55 : 1) : 0;
       const top = Math.round(255 * level);
-      const bottom = Math.round(255 * level * (roll < 0.22 ? 0.85 : 0.55));
+      const bottom = Math.round(255 * level * (roll < 0.2 ? 0.85 : 0.55));
       const lg = d.createLinearGradient(0, gy, 0, gy + gh);
       lg.addColorStop(0, `rgb(${top},255,${warm})`);
       lg.addColorStop(1, `rgb(${bottom},255,${warm})`);
@@ -134,53 +134,102 @@ export function createFacadeTextures(): FacadeTextures {
 /* Context buildings                                                                           */
 /* ------------------------------------------------------------------------------------------ */
 
-/** One texture repeat covers CONTEXT_COLS windows by CONTEXT_ROWS storeys. */
-export const CONTEXT_COLS = 8;
-export const CONTEXT_ROWS = 8;
-export const CONTEXT_CELL_W = 0.28;
-export const CONTEXT_CELL_H = 0.3;
+/** Facade styles for the surrounding city. One texture repeat = `cols` bays by `rows` storeys. */
+export type ContextStyle = {
+  cellW: number;
+  cellH: number;
+  cols: number;
+  rows: number;
+  map: THREE.Texture;
+  emissive: THREE.Texture;
+};
 
-export function createContextTextures() {
+type Painter = (
+  a: CanvasRenderingContext2D,
+  e: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rand: () => number
+) => void;
+
+const LAMPS = ["#ffd29a", "#ffdcae", "#ffe6c4", "#ffc884"];
+
+function contextStyle(seed: number, wall: string, cellW: number, paint: Painter): ContextStyle {
   const S = 1024;
-  const cw = S / CONTEXT_COLS;
-  const ch = S / CONTEXT_ROWS;
+  const cols = 8;
+  const rows = 8;
+  const cw = S / cols;
+  const ch = S / rows;
   const [ac, a] = makeCanvas(S, S);
   const [ec, e] = makeCanvas(S, S);
-  const rand = rng(23);
-
-  a.fillStyle = "#f3eee6";
+  const rand = rng(seed);
+  a.fillStyle = wall;
   a.fillRect(0, 0, S, S);
   e.fillStyle = "#000";
   e.fillRect(0, 0, S, S);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) paint(a, e, c * cw, r * ch, cw, ch, rand);
+  return { cellW, cellH: 0.3, cols, rows, map: toTexture(ac, true), emissive: toTexture(ec, true) };
+}
 
-  const lamps = ["#ffd29a", "#ffdcae", "#ffe6c4", "#ffc884"];
+function lamp(e: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rand: () => number) {
+  const c = LAMPS[Math.floor(rand() * LAMPS.length)];
+  const g = e.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, c);
+  g.addColorStop(1, `${c}77`);
+  e.fillStyle = g;
+  e.fillRect(x, y, w, h);
+}
 
-  for (let r = 0; r < CONTEXT_ROWS; r++) {
-    for (let c = 0; c < CONTEXT_COLS; c++) {
-      const x = c * cw + 22;
-      const y = r * ch + 26;
-      const w = cw - 44;
-      const h = ch - 52;
-      // slab line
-      a.fillStyle = "#ddd5c8";
-      a.fillRect(c * cw, r * ch + ch - 10, cw, 6);
-      // window
-      const roll = rand();
-      a.fillStyle = roll < 0.18 ? "#a9aca4" : roll < 0.3 ? "#56666a" : "#6f8487";
-      a.fillRect(x, y, w, h);
-      a.fillStyle = "rgba(255,255,255,0.18)";
-      a.fillRect(x, y, w, 4);
-      if (rand() < 0.42) {
-        const lamp = lamps[Math.floor(rand() * lamps.length)];
-        const g = e.createLinearGradient(0, y, 0, y + h);
-        g.addColorStop(0, lamp);
-        g.addColorStop(1, `${lamp}88`);
-        e.fillStyle = g;
-        e.fillRect(x, y, w, h);
-      }
+export function createContextStyles() {
+  // 0: rendered residential blocks with punched windows and balcony lines
+  const residential = contextStyle(23, "#efe6d8", 0.3, (a, e, x, y, w, h, rand) => {
+    a.fillStyle = "#e2d8c8";
+    a.fillRect(x, y + h - 12, w, 7);
+    const wx = x + w * 0.2;
+    const wy = y + h * 0.2;
+    const ww = w * 0.6;
+    const wh = h * 0.58;
+    const roll = rand();
+    a.fillStyle = roll < 0.2 ? "#a9a69c" : roll < 0.45 ? "#5e6b6c" : "#6f7d7e";
+    a.fillRect(wx, wy, ww, wh);
+    a.fillStyle = "rgba(255,255,255,0.16)";
+    a.fillRect(wx, wy, ww, 3);
+    a.fillStyle = "#d9cfbf";
+    a.fillRect(wx + ww / 2 - 1, wy, 3, wh);
+    if (rand() < 0.22) lamp(e, wx, wy, ww, wh, rand);
+  });
+  // 1: glass towers with spandrel bands
+  const glass = contextStyle(31, "#c9d0cf", 0.2, (a, e, x, y, w, h, rand) => {
+    const sp = Math.round(h * 0.2);
+    const g = a.createLinearGradient(0, y, 0, y + h - sp);
+    const j = 0.9 + rand() * 0.15;
+    const tone = (hex: string) => `#${new THREE.Color(hex).multiplyScalar(j).getHexString()}`;
+    g.addColorStop(0, tone("#5a7176"));
+    g.addColorStop(1, tone("#6e868a"));
+    a.fillStyle = g;
+    a.fillRect(x + 2, y + 2, w - 4, h - sp - 2);
+    a.fillStyle = "#3f4e52";
+    a.fillRect(x + 2, y + h - sp + 2, w - 4, sp - 4);
+    if (rand() < 0.28) lamp(e, x + 2, y + 2, w - 4, h - sp - 2, rand);
+  });
+  // 2: offices with continuous ribbon windows
+  const office = contextStyle(47, "#f0ece4", 0.3, (a, e, x, y, w, h, rand) => {
+    const top = y + h * 0.18;
+    const gh = h * 0.5;
+    a.fillStyle = "#60767a";
+    a.fillRect(x, top, w, gh);
+    a.fillStyle = "rgba(255,255,255,0.14)";
+    a.fillRect(x, top, w, 3);
+    a.fillStyle = "#c9cfcd";
+    a.fillRect(x, top, 3, gh);
+    if (rand() < 0.18) {
+      e.fillStyle = "#fff1d9";
+      e.fillRect(x, top, w, gh);
     }
-  }
-  return { map: toTexture(ac, true), emissive: toTexture(ec, true) };
+  });
+  return [residential, glass, office];
 }
 
 /* ------------------------------------------------------------------------------------------ */

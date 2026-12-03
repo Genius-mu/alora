@@ -19,19 +19,19 @@ export function createGlassMaterial(facade: FacadeTextures, tint: THREE.ColorRep
     uGlow: { value: 0 },
     uGlowColor: { value: new THREE.Color("#ffb45e") },
   };
-  const m = new THREE.MeshPhysicalMaterial({
+  const m = new THREE.MeshStandardMaterial({
     color: tint,
     map: facade.map,
     emissiveMap: facade.data,
     emissive: "#ffffff",
-    metalness: 0.5,
-    roughness: 0.07,
-    clearcoat: 0.5,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 1.25,
+    metalness: 0.55,
+    roughness: 0.06,
     transparent: true,
   });
   m.userData.uniforms = uniforms;
+  // Atmosphere hands this material the captured sky directly, so it can reflect more
+  // strongly than the scene-wide environment light allows.
+  m.userData.envBoost = 1.7;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.fragmentShader = shader.fragmentShader

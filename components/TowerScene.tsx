@@ -11,16 +11,9 @@ import Effects from "./scene/Effects";
 import Surroundings from "./scene/Surroundings";
 import Tower from "./scene/Tower";
 import { createFacadeTextures } from "./scene/textures";
+import { QUALITY, TIERS, initialQuality, type Quality } from "./scene/quality";
 
 export type SceneMode = "story" | "hero";
-type Quality = "high" | "low";
-
-function initialQuality(): Quality {
-  if (typeof window === "undefined") return "high";
-  const small = window.matchMedia("(max-width: 767px)").matches;
-  const cores = navigator.hardwareConcurrency ?? 8;
-  return small || cores <= 4 ? "low" : "high";
-}
 
 function Contents({
   mode,
@@ -52,14 +45,15 @@ function Contents({
     requestAnimationFrame(() => onReady?.());
   });
 
+  const dbg = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
   return (
     <>
       <Atmosphere getState={getState} quality={quality} />
-      <Tower getState={getState} facade={facade} />
-      {mode === "story" && <Crane getState={getState} />}
-      <Surroundings getState={getState} quality={quality} />
+      {!dbg.has("notower") && <Tower getState={getState} facade={facade} />}
+      {mode === "story" && !dbg.has("nocrane") && <Crane getState={getState} />}
+      {!dbg.has("nocity") && <Surroundings getState={getState} quality={quality} />}
       <CameraRig mode={mode} />
-      <Effects quality={quality} />
+      {!dbg.has("nofx") && <Effects quality={quality} />}
     </>
   );
 }
@@ -67,8 +61,10 @@ function Contents({
 export default function TowerScene({ mode = "story", onReady }: { mode?: SceneMode; onReady?: () => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(true);
+  const [ready, setReady] = useState(false);
   const [quality, setQuality] = useState<Quality>(initialQuality);
-  const [dpr, setDpr] = useState(() => (initialQuality() === "high" ? 1.5 : 1));
+  // the shadow filter is baked into every shader, so it is chosen once
+  const [softShadows] = useState(() => QUALITY[quality].softShadows);
 
   // stop rendering entirely while the canvas is off-screen
   useEffect(() => {
@@ -82,20 +78,25 @@ export default function TowerScene({ mode = "story", onReady }: { mode?: SceneMo
   return (
     <div ref={wrap} className="h-full w-full">
       <Canvas
-        shadows="soft"
-        dpr={dpr}
-        frameloop={visible ? "always" : "never"}
+        shadows={typeof window !== "undefined" && window.location.search.includes("noshadow") ? false : softShadows ? "soft" : true}
+        dpr={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("dpr") ? Number(new URLSearchParams(window.location.search).get("dpr")) : QUALITY[quality].dpr}
+        // keep rendering until the first frame has compiled, so scrolling in never hitches
+        frameloop={visible || !ready ? "always" : "never"}
         camera={{ fov: 35, position: [20, 10, 34], near: 0.1, far: 1200 }}
         gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
       >
         <PerformanceMonitor
           flipflops={2}
-          onDecline={() => {
-            setQuality("low");
-            setDpr(1);
+          onDecline={() => setQuality((q) => TIERS[Math.min(TIERS.length - 1, TIERS.indexOf(q) + 1)])}
+        />
+        <Contents
+          mode={mode}
+          quality={quality}
+          onReady={() => {
+            setReady(true);
+            onReady?.();
           }}
         />
-        <Contents mode={mode} quality={quality} onReady={onReady} />
       </Canvas>
     </div>
   );

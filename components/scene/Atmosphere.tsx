@@ -5,23 +5,24 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import * as THREE from "three";
 import type { SceneState } from "@/lib/story";
+import { QUALITY, type Quality } from "./quality";
 
 const { lerp, damp, degToRad } = THREE.MathUtils;
 
 // Look-development values for the two ends of the day; everything blends between them.
 const DAY = {
   sun: new THREE.Color("#fff0da"),
-  sky: new THREE.Color("#d9e6ee"),
-  ground: new THREE.Color("#e3cfae"),
-  fog: new THREE.Color("#e4dccf"),
-  envGround: new THREE.Color("#cdb894"),
+  sky: new THREE.Color("#cddcea"),
+  ground: new THREE.Color("#d8c19c"),
+  fog: new THREE.Color("#dcd9d2"),
+  envGround: new THREE.Color("#b9a384"),
 };
 const DUSK = {
   sun: new THREE.Color("#ff8a3d"),
   sky: new THREE.Color("#8f97c4"),
   ground: new THREE.Color("#8a6247"),
   fog: new THREE.Color("#d9ab8f"),
-  envGround: new THREE.Color("#6f5240"),
+  envGround: new THREE.Color("#5e4537"),
 };
 
 function setSky(sky: Sky, dir: THREE.Vector3, k: number) {
@@ -55,7 +56,7 @@ export default function Atmosphere({
   quality,
 }: {
   getState: () => SceneState;
-  quality: "high" | "low";
+  quality: Quality;
 }) {
   const { scene, gl, camera } = useThree();
   const sunRef = useRef<THREE.DirectionalLight>(null);
@@ -63,13 +64,12 @@ export default function Atmosphere({
   const hazeRef = useRef<THREE.Mesh>(null);
 
   const r = useMemo(() => {
-    const sky = new Sky();
-    sky.scale.setScalar(450);
-    const fog = new THREE.Fog(DAY.fog.clone(), 32, 175);
+    const fog = new THREE.Fog(DAY.fog.clone(), 45, 230);
     const target = new THREE.Object3D();
     target.position.set(0, 5, 0);
 
-    // A tiny scene (sky + warm ground) captured into the PMREM the glass reflects.
+    // A tiny scene (sky + warm ground) captured into a PMREM. It is both what the glass
+    // reflects and the visible background, so the sky shader never runs per screen pixel.
     const envScene = new THREE.Scene();
     const envSky = new Sky();
     envSky.scale.setScalar(80);
@@ -90,7 +90,7 @@ export default function Atmosphere({
       side: THREE.BackSide,
       fog: false,
     });
-    return { sky, fog, target, envScene, envSky, envGround, envGroundMat, hazeMap, hazeGeo, hazeMat };
+    return { fog, target, envScene, envSky, envGround, envGroundMat, hazeMap, hazeGeo, hazeMat };
   }, []);
 
   const pmrem = useMemo(() => new THREE.PMREMGenerator(gl), [gl]);
@@ -103,12 +103,11 @@ export default function Atmosphere({
     return () => {
       scene.fog = null;
       scene.environment = null;
+      scene.background = null;
       scene.remove(r.target);
       envState.rt?.dispose();
       envState.rt = null;
       envState.last = -1;
-      r.sky.geometry.dispose();
-      r.sky.material.dispose();
       r.envSky.geometry.dispose();
       r.envSky.material.dispose();
       r.envGround.geometry.dispose();
@@ -122,7 +121,7 @@ export default function Atmosphere({
   useEffect(() => () => pmrem.dispose(), [pmrem]);
 
   // Rebuild the shadow map when its resolution changes with the quality tier.
-  const shadowSize = quality === "high" ? 2048 : 1024;
+  const shadowSize = QUALITY[quality].shadowMap;
   useEffect(() => {
     const light = sunRef.current;
     if (!light) return;
@@ -141,30 +140,29 @@ export default function Atmosphere({
     const el = degToRad(lerp(40, 3.2, k));
     const az = degToRad(lerp(24, 34, k)); // from +x toward +z, behind the tower at sunset
     sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
-    setSky(r.sky, sunDir, k);
 
     const sun = sunRef.current;
     if (sun) {
       sun.position.copy(sunDir).multiplyScalar(70).add(r.target.position);
       sun.color.copy(DAY.sun).lerp(DUSK.sun, k);
-      sun.intensity = lerp(3.3, 1.7, k);
+      sun.intensity = lerp(2.3, 1.45, k);
     }
     const hemi = hemiRef.current;
     if (hemi) {
       hemi.color.copy(DAY.sky).lerp(DUSK.sky, k);
       hemi.groundColor.copy(DAY.ground).lerp(DUSK.ground, k);
-      hemi.intensity = lerp(0.75, 0.42, k);
+      hemi.intensity = lerp(0.38, 0.22, k);
     }
     r.fog.color.copy(DAY.fog).lerp(DUSK.fog, k);
     r.hazeMat.color.copy(r.fog.color);
-    scene.environmentIntensity = lerp(1, 0.6, k);
+    scene.environmentIntensity = lerp(0.5, 0.36, k);
 
     // the haze ring follows the camera so it always sits on the horizon
     const haze = hazeRef.current;
     if (haze) haze.position.set(camera.position.x, camera.position.y + 10, camera.position.z);
 
     // re-capture the reflected sky only when the light has visibly changed
-    if (Math.abs(k - env.current.last) > 0.025) {
+    if (Math.abs(k - env.current.last) > 0.012) {
       setSky(r.envSky, sunDir, k);
       r.envGroundMat.color.copy(DAY.envGround).lerp(DUSK.envGround, k);
       const rt = pmrem.fromScene(r.envScene, 0, 0.1, 200);
@@ -172,12 +170,20 @@ export default function Atmosphere({
       env.current.rt = rt;
       env.current.last = k;
       scene.environment = rt.texture;
+      scene.background = rt.texture;
+      // reflective materials take the map directly so their own intensity applies
+      scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m && !Array.isArray(m) && m.userData?.envBoost) {
+          m.envMap = rt.texture;
+          m.envMapIntensity = m.userData.envBoost;
+        }
+      });
     }
   });
 
   return (
     <>
-      <primitive object={r.sky} />
       <mesh ref={hazeRef} geometry={r.hazeGeo} material={r.hazeMat} renderOrder={-1} />
       <hemisphereLight ref={hemiRef} intensity={0.7} />
       <directionalLight

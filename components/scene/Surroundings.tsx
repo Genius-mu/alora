@@ -5,16 +5,9 @@ import { useFrame } from "@react-three/fiber";
 import { MeshReflectorMaterial } from "@react-three/drei";
 import * as THREE from "three";
 import type { SceneState } from "@/lib/story";
+import { QUALITY, type Quality } from "./quality";
 import { box, merge, paint } from "./geometry";
-import {
-  CONTEXT_CELL_H,
-  CONTEXT_CELL_W,
-  CONTEXT_COLS,
-  CONTEXT_ROWS,
-  createContextTextures,
-  createRippleTexture,
-  rng,
-} from "./textures";
+import { createContextStyles, createRippleTexture, rng, type ContextStyle } from "./textures";
 
 const damp = THREE.MathUtils.damp;
 
@@ -25,17 +18,20 @@ export const CREEK = { z0: 3.6, z1: 13.0 };
 const EXTENT = 60; // the ground texture covers [-EXTENT, EXTENT] on x and z
 
 type Rect = { x: number; z: number; w: number; d: number };
-type Lot = Rect & { h: number; tint: string };
+/** style: 0 residential, 1 glass tower, 2 office */
+type Lot = Rect & { h: number; tint: string; style: 0 | 1 | 2 };
 
-const TINTS = ["#f4efe6", "#ece3d3", "#e4d8c4", "#efe9df", "#dcd2c2", "#f2e8d6", "#e8e4dc"];
-const GLASSY = ["#c9d5d6", "#bccbcd", "#d3dcdb"];
+const STOREY = 0.3;
+const TINTS = ["#f1e8d8", "#eadfcb", "#e2d4bd", "#efe4d2", "#d9cbb4", "#f3e6d0", "#e6dccb"];
+const GLASSY = ["#ffffff", "#f0f4f4", "#e6eceb"];
+const pick = <T,>(arr: T[], rand: () => number) => arr[Math.floor(rand() * arr.length)];
 
 function cityLayout() {
   const rand = rng(7);
   const lots: Lot[] = [];
   const parks: Rect[] = [];
   const blocks: Rect[] = [];
-  const snap = (h: number) => Math.max(1, Math.round(h / CONTEXT_CELL_H)) * CONTEXT_CELL_H;
+  const snap = (h: number) => Math.max(1, Math.round(h / STOREY)) * STOREY;
 
   for (let gx = -11; gx <= 11; gx++)
     for (let gz = -11; gz <= 11; gz++) {
@@ -46,10 +42,11 @@ function cityLayout() {
       if (cz + INNER / 2 > CREEK.z0 - 0.5 && cz - INNER / 2 < CREEK.z1 + 0.5) continue;
       if (gx === 0 && gz === 0) continue; // Alora's own plot
       blocks.push({ x: cx, z: cz, w: INNER, d: INNER });
-      if (dist < 42 && rand() < 0.1) {
+      if (dist < 44 && rand() < 0.14) {
         parks.push({ x: cx, z: cz, w: INNER, d: INNER });
         continue;
       }
+      if (rand() < 0.07) continue; // open plaza / surface parking
       const roll = rand();
       const subs: [number, number, number, number][] =
         roll < 0.28
@@ -71,15 +68,16 @@ function cityLayout() {
                 [0.25, 0.25, 0.5, 0.5],
               ];
       for (const [ox, oz, fw, fd] of subs) {
-        let w = INNER * fw - 0.5 - rand() * 0.3;
-        let d = INNER * fd - 0.5 - rand() * 0.3;
-        let h = dist < 9 ? 0.5 + rand() * 1.4 : dist < 20 ? 0.6 + rand() * 3 : 0.8 + rand() * 4.6;
-        let glassy = false;
-        if (dist > 13 && rand() < 0.13) {
-          h = 5 + rand() * 6.5;
-          w *= 0.72;
-          d *= 0.72;
-          glassy = rand() < 0.6;
+        let w = INNER * fw - 0.55 - rand() * 0.35;
+        let d = INNER * fd - 0.55 - rand() * 0.35;
+        // keep the neighbourhood low so Alora reads as the landmark
+        let h = dist < 12 ? 0.6 + rand() * 0.9 : dist < 26 ? 0.6 + rand() * 1.8 : 0.9 + rand() * 2.7;
+        let style: Lot["style"] = rand() < 0.25 ? 2 : 0;
+        if (dist > 15 && rand() < 0.09) {
+          h = 3.6 + rand() * 4;
+          w *= 0.7;
+          d *= 0.7;
+          style = rand() < 0.7 ? 1 : 2;
         }
         lots.push({
           x: cx + ox * INNER,
@@ -87,7 +85,8 @@ function cityLayout() {
           w,
           d,
           h: snap(h),
-          tint: glassy ? GLASSY[Math.floor(rand() * GLASSY.length)] : TINTS[Math.floor(rand() * TINTS.length)],
+          style,
+          tint: style === 0 ? pick(TINTS, rand) : pick(GLASSY, rand),
         });
       }
     }
@@ -99,27 +98,28 @@ function cityLayout() {
     const ang = downtown ? 0.55 + (rand() - 0.5) * 0.5 : rand() * Math.PI * 2;
     const dist = downtown ? 95 + rand() * 30 : 68 + rand() * 70;
     const tall = downtown ? rand() < 0.55 : rand() < 0.08;
-    const h = tall ? 9 + rand() * (downtown ? 20 : 10) : 1.5 + rand() * 6;
+    const h = tall ? 8 + rand() * (downtown ? 18 : 8) : 1.2 + rand() * 4;
     far.push({
       x: Math.cos(ang) * dist,
       z: Math.sin(ang) * dist,
       w: tall ? 1.6 + rand() * 1.6 : 2 + rand() * 4,
       d: tall ? 1.6 + rand() * 1.6 : 2 + rand() * 4,
       h: snap(h),
-      tint: tall ? GLASSY[Math.floor(rand() * GLASSY.length)] : TINTS[Math.floor(rand() * TINTS.length)],
+      style: tall ? 1 : 0,
+      tint: tall ? pick(GLASSY, rand) : pick(TINTS, rand),
     });
   }
   return { lots, parks, blocks, far };
 }
 
 /** A building box whose side UVs tile the window texture at true scale; roofs read flat. */
-function building(l: Lot, rand: () => number) {
+function building(l: Lot, style: ContextStyle, rand: () => number) {
   const g = new THREE.BoxGeometry(l.w, l.h, l.d);
   g.translate(l.x, l.h / 2, l.z);
   const uv = g.attributes.uv as THREE.BufferAttribute;
-  const offU = Math.floor(rand() * CONTEXT_COLS) / CONTEXT_COLS;
-  const spanU = CONTEXT_COLS * CONTEXT_CELL_W;
-  const spanV = CONTEXT_ROWS * CONTEXT_CELL_H;
+  const offU = Math.floor(rand() * style.cols) / style.cols;
+  const spanU = style.cols * style.cellW;
+  const spanV = style.rows * style.cellH;
   for (let f = 0; f < 6; f++)
     for (let k = 0; k < 4; k++) {
       const i = f * 4 + k;
@@ -295,18 +295,19 @@ export default function Surroundings({
   quality,
 }: {
   getState: () => SceneState;
-  quality: "high" | "low";
+  quality: Quality;
 }) {
   const r = useMemo(() => {
     const layout = cityLayout();
     const rand = rng(3);
-    const parts: THREE.BufferGeometry[] = [];
+    const styles = createContextStyles();
+    const parts: THREE.BufferGeometry[][] = [[], [], []];
     for (const l of [...layout.lots, ...layout.far]) {
-      parts.push(building(l, rand));
+      parts[l.style].push(building(l, styles[l.style], rand));
       if (l.w > 1 && rand() < 0.7) {
         const n = 1 + Math.floor(rand() * 2);
         for (let i = 0; i < n; i++)
-          parts.push(
+          parts[l.style].push(
             roofBox(
               l.x + (rand() - 0.5) * l.w * 0.5,
               l.h,
@@ -319,17 +320,19 @@ export default function Surroundings({
           );
       }
     }
-    const buildings = merge(parts);
-    const ctx = createContextTextures();
-    const buildingMat = new THREE.MeshStandardMaterial({
-      map: ctx.map,
-      emissiveMap: ctx.emissive,
-      emissive: "#ffffff",
-      emissiveIntensity: 0,
-      vertexColors: true,
-      roughness: 0.8,
-      metalness: 0.05,
-    });
+    const buildings = parts.map((p) => merge(p));
+    const buildingMats = styles.map(
+      (st, i) =>
+        new THREE.MeshStandardMaterial({
+          map: st.map,
+          emissiveMap: st.emissive,
+          emissive: "#ffffff",
+          emissiveIntensity: 0,
+          vertexColors: true,
+          roughness: i === 1 ? 0.22 : 0.85,
+          metalness: i === 1 ? 0.45 : 0.04,
+        })
+    );
 
     // ground: a big plane, city texture in the middle, desert clamped beyond it
     const ground = new THREE.PlaneGeometry(500, 500);
@@ -350,6 +353,9 @@ export default function Surroundings({
     const wuv = water.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < wuv.count; i++) wuv.setXY(i, wuv.getX(i) * 70, wuv.getY(i) * 2.5);
     const ripple = createRippleTexture();
+    // fallback creek for weak GPUs: reflects the sky only, no second scene render
+    const plainWater = new THREE.MeshStandardMaterial({ color: "#3f6765", metalness: 0.7, roughness: 0.16 });
+    plainWater.userData.envBoost = 1.1;
     const quay = merge([
       box(500, 0.05, 0.1, 0, 0.025, CREEK.z0, "#d6cdbf"),
       box(500, 0.05, 0.1, 0, 0.025, CREEK.z1, "#d6cdbf"),
@@ -414,13 +420,14 @@ export default function Surroundings({
     return {
       layout,
       buildings,
-      buildingMat,
-      ctx,
+      buildingMats,
+      styles,
       ground,
       groundTex,
       groundMat,
       water,
       ripple,
+      plainWater,
       quay,
       quayMat,
       palm,
@@ -440,13 +447,18 @@ export default function Surroundings({
 
   useEffect(
     () => () => {
-      [r.buildings, r.ground, r.water, r.quay, r.palm, r.hull, r.wake, r.car].forEach((g) => g.dispose());
-      [r.buildingMat, r.groundMat, r.quayMat, r.palmMat, r.boatMat, r.wakeMat, r.carMat].forEach((m) => m.dispose());
-      [r.ctx.map, r.ctx.emissive, r.groundTex, r.ripple, r.wakeMap].forEach((t) => t.dispose());
+      [...r.buildings, r.ground, r.water, r.quay, r.palm, r.hull, r.wake, r.car].forEach((g) => g.dispose());
+      [...r.buildingMats, r.plainWater, r.groundMat, r.quayMat, r.palmMat, r.boatMat, r.wakeMat, r.carMat].forEach((m) => m.dispose());
+      r.styles.forEach((st) => {
+        st.map.dispose();
+        st.emissive.dispose();
+      });
+      [r.groundTex, r.ripple, r.wakeMap].forEach((t) => t.dispose());
     },
     [r]
   );
 
+  const reflector = QUALITY[quality].reflector;
   const palmRef = useRef<THREE.InstancedMesh>(null);
   const carRef = useRef<THREE.InstancedMesh>(null);
   const boats = useRef<(THREE.Group | null)[]>([]);
@@ -484,7 +496,7 @@ export default function Surroundings({
     const t = clock.elapsedTime;
     dusk.current = damp(dusk.current, getState().dusk, 3, dt);
     const d = dusk.current;
-    r.buildingMat.emissiveIntensity = d * d * 1.6;
+    for (const m of r.buildingMats) m.emissiveIntensity = d * d * 1.25;
 
     const cars = carRef.current;
     if (cars) {
@@ -513,27 +525,38 @@ export default function Surroundings({
   return (
     <group>
       <mesh geometry={r.ground} material={r.groundMat} receiveShadow />
-      <mesh geometry={r.buildings} material={r.buildingMat} castShadow receiveShadow />
+      {r.buildings.map((g, i) => (
+        <mesh key={i} geometry={g} material={r.buildingMats[i]} castShadow receiveShadow />
+      ))}
       <mesh geometry={r.quay} material={r.quayMat} receiveShadow />
 
+      {reflector > 0 ? (
       <mesh geometry={r.water} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}>
         <MeshReflectorMaterial
-          resolution={quality === "high" ? 1024 : 512}
+          resolution={reflector}
           blur={[400, 120]}
           mixBlur={1.4}
-          mixStrength={3.2}
+          mixStrength={2.2}
           mixContrast={1.05}
-          mirror={0.9}
+          mirror={0.75}
           depthScale={0.8}
           minDepthThreshold={0.4}
           maxDepthThreshold={1.3}
           distortion={0.18}
           distortionMap={r.ripple}
-          color="#5f8d92"
+          color="#4d7774"
           metalness={0.35}
           roughness={0.45}
         />
       </mesh>
+      ) : (
+        <mesh
+          geometry={r.water}
+          material={r.plainWater}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}
+        />
+      )}
 
       <instancedMesh ref={palmRef} args={[r.palm, r.palmMat, r.palms.length]} castShadow receiveShadow />
       <instancedMesh ref={carRef} args={[r.car, r.carMat, r.movers.length]} castShadow frustumCulled={false} />
