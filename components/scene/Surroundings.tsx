@@ -1,0 +1,554 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import { MeshReflectorMaterial } from "@react-three/drei";
+import * as THREE from "three";
+import type { SceneState } from "@/lib/story";
+import { box, merge, paint } from "./geometry";
+import {
+  CONTEXT_CELL_H,
+  CONTEXT_CELL_W,
+  CONTEXT_COLS,
+  CONTEXT_ROWS,
+  createContextTextures,
+  createRippleTexture,
+  rng,
+} from "./textures";
+
+const damp = THREE.MathUtils.damp;
+
+const PITCH = 5.2; // city grid spacing
+const ROAD = 1.1;
+const INNER = PITCH - ROAD;
+export const CREEK = { z0: 3.6, z1: 13.0 };
+const EXTENT = 60; // the ground texture covers [-EXTENT, EXTENT] on x and z
+
+type Rect = { x: number; z: number; w: number; d: number };
+type Lot = Rect & { h: number; tint: string };
+
+const TINTS = ["#f4efe6", "#ece3d3", "#e4d8c4", "#efe9df", "#dcd2c2", "#f2e8d6", "#e8e4dc"];
+const GLASSY = ["#c9d5d6", "#bccbcd", "#d3dcdb"];
+
+function cityLayout() {
+  const rand = rng(7);
+  const lots: Lot[] = [];
+  const parks: Rect[] = [];
+  const blocks: Rect[] = [];
+  const snap = (h: number) => Math.max(1, Math.round(h / CONTEXT_CELL_H)) * CONTEXT_CELL_H;
+
+  for (let gx = -11; gx <= 11; gx++)
+    for (let gz = -11; gz <= 11; gz++) {
+      const cx = gx * PITCH;
+      const cz = gz * PITCH;
+      const dist = Math.hypot(cx, cz);
+      if (dist > 56) continue;
+      if (cz + INNER / 2 > CREEK.z0 - 0.5 && cz - INNER / 2 < CREEK.z1 + 0.5) continue;
+      if (gx === 0 && gz === 0) continue; // Alora's own plot
+      blocks.push({ x: cx, z: cz, w: INNER, d: INNER });
+      if (dist < 42 && rand() < 0.1) {
+        parks.push({ x: cx, z: cz, w: INNER, d: INNER });
+        continue;
+      }
+      const roll = rand();
+      const subs: [number, number, number, number][] =
+        roll < 0.28
+          ? [[0, 0, 1, 1]]
+          : roll < 0.62
+            ? rand() < 0.5
+              ? [
+                  [-0.25, 0, 0.5, 1],
+                  [0.25, 0, 0.5, 1],
+                ]
+              : [
+                  [0, -0.25, 1, 0.5],
+                  [0, 0.25, 1, 0.5],
+                ]
+            : [
+                [-0.25, -0.25, 0.5, 0.5],
+                [0.25, -0.25, 0.5, 0.5],
+                [-0.25, 0.25, 0.5, 0.5],
+                [0.25, 0.25, 0.5, 0.5],
+              ];
+      for (const [ox, oz, fw, fd] of subs) {
+        let w = INNER * fw - 0.5 - rand() * 0.3;
+        let d = INNER * fd - 0.5 - rand() * 0.3;
+        let h = dist < 9 ? 0.5 + rand() * 1.4 : dist < 20 ? 0.6 + rand() * 3 : 0.8 + rand() * 4.6;
+        let glassy = false;
+        if (dist > 13 && rand() < 0.13) {
+          h = 5 + rand() * 6.5;
+          w *= 0.72;
+          d *= 0.72;
+          glassy = rand() < 0.6;
+        }
+        lots.push({
+          x: cx + ox * INNER,
+          z: cz + oz * INNER,
+          w,
+          d,
+          h: snap(h),
+          tint: glassy ? GLASSY[Math.floor(rand() * GLASSY.length)] : TINTS[Math.floor(rand() * TINTS.length)],
+        });
+      }
+    }
+
+  // far skyline: hazy silhouettes, with a denser downtown cluster toward the sunset
+  const far: Lot[] = [];
+  for (let i = 0; i < 110; i++) {
+    const downtown = i < 26;
+    const ang = downtown ? 0.55 + (rand() - 0.5) * 0.5 : rand() * Math.PI * 2;
+    const dist = downtown ? 95 + rand() * 30 : 68 + rand() * 70;
+    const tall = downtown ? rand() < 0.55 : rand() < 0.08;
+    const h = tall ? 9 + rand() * (downtown ? 20 : 10) : 1.5 + rand() * 6;
+    far.push({
+      x: Math.cos(ang) * dist,
+      z: Math.sin(ang) * dist,
+      w: tall ? 1.6 + rand() * 1.6 : 2 + rand() * 4,
+      d: tall ? 1.6 + rand() * 1.6 : 2 + rand() * 4,
+      h: snap(h),
+      tint: tall ? GLASSY[Math.floor(rand() * GLASSY.length)] : TINTS[Math.floor(rand() * TINTS.length)],
+    });
+  }
+  return { lots, parks, blocks, far };
+}
+
+/** A building box whose side UVs tile the window texture at true scale; roofs read flat. */
+function building(l: Lot, rand: () => number) {
+  const g = new THREE.BoxGeometry(l.w, l.h, l.d);
+  g.translate(l.x, l.h / 2, l.z);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const offU = Math.floor(rand() * CONTEXT_COLS) / CONTEXT_COLS;
+  const spanU = CONTEXT_COLS * CONTEXT_CELL_W;
+  const spanV = CONTEXT_ROWS * CONTEXT_CELL_H;
+  for (let f = 0; f < 6; f++)
+    for (let k = 0; k < 4; k++) {
+      const i = f * 4 + k;
+      if (f === 2 || f === 3) {
+        uv.setXY(i, 0.002, 0.002); // a plain wall texel
+        continue;
+      }
+      const len = f < 2 ? l.d : l.w;
+      uv.setXY(i, (uv.getX(i) * len) / spanU + offU, (uv.getY(i) * l.h) / spanV);
+    }
+  return paint(g, l.tint);
+}
+
+function roofBox(x: number, y: number, z: number, w: number, h: number, d: number, tint: string) {
+  const g = box(w, h, d, x, y + h / 2, z, tint);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.002, 0.002);
+  return g;
+}
+
+function groundTexture(layout: ReturnType<typeof cityLayout>) {
+  const S = 2048;
+  const k = S / (2 * EXTENT);
+  const X = (x: number) => (x + EXTENT) * k;
+  const Z = (z: number) => (z + EXTENT) * k;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  const rand = rng(99);
+
+  // desert
+  g.fillStyle = "#e6d6ba";
+  g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 26000; i++) {
+    const v = rand() < 0.5 ? "rgba(160,130,90,0.08)" : "rgba(255,250,240,0.10)";
+    g.fillStyle = v;
+    g.fillRect(rand() * S, rand() * S, 1 + rand() * 3, 1 + rand() * 3);
+  }
+
+  // city carpet = asphalt; blocks are painted on top so roads remain between them
+  const city = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, 58 * k);
+  city.addColorStop(0, "#b9b2a7");
+  city.addColorStop(0.86, "#bcb5aa");
+  city.addColorStop(1, "rgba(188,181,170,0)");
+  g.fillStyle = city;
+  g.fillRect(0, 0, S, S);
+
+  // lane markings
+  g.strokeStyle = "rgba(250,247,240,0.55)";
+  g.lineWidth = 1.2;
+  g.setLineDash([6, 8]);
+  for (let i = -11; i <= 10; i++) {
+    const p = (i + 0.5) * PITCH;
+    g.beginPath();
+    g.moveTo(X(p), Z(-56));
+    g.lineTo(X(p), Z(56));
+    g.stroke();
+    g.beginPath();
+    g.moveTo(X(-56), Z(p));
+    g.lineTo(X(56), Z(p));
+    g.stroke();
+  }
+  g.setLineDash([]);
+
+  // blocks: kerb + sidewalk, then the lot surface
+  for (const b of layout.blocks) {
+    g.fillStyle = "#efe8dc";
+    g.fillRect(X(b.x - b.w / 2 - 0.12), Z(b.z - b.d / 2 - 0.12), (b.w + 0.24) * k, (b.d + 0.24) * k);
+    g.fillStyle = "#e3d8c5";
+    g.fillRect(X(b.x - b.w / 2 + 0.18), Z(b.z - b.d / 2 + 0.18), (b.w - 0.36) * k, (b.d - 0.36) * k);
+  }
+  // parks with tree canopies
+  for (const p of layout.parks) {
+    g.fillStyle = "#b8bf92";
+    g.fillRect(X(p.x - p.w / 2 + 0.18), Z(p.z - p.d / 2 + 0.18), (p.w - 0.36) * k, (p.d - 0.36) * k);
+    for (let i = 0; i < 70; i++) {
+      g.fillStyle = rand() < 0.5 ? "#8f9c6a" : "#7f8d5c";
+      g.beginPath();
+      g.arc(X(p.x + (rand() - 0.5) * (p.w - 0.6)), Z(p.z + (rand() - 0.5) * (p.d - 0.6)), 2 + rand() * 3.5, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // soft contact shadow under every building
+  g.filter = "blur(3px)";
+  g.fillStyle = "rgba(90,72,50,0.28)";
+  for (const l of layout.lots) g.fillRect(X(l.x - l.w / 2 - 0.08), Z(l.z - l.d / 2 - 0.08), (l.w + 0.16) * k, (l.d + 0.16) * k);
+  g.filter = "none";
+
+  // Alora's plot: plaza paving, lawns and a drop-off loop
+  const P = INNER / 2;
+  g.fillStyle = "#f0e9dd";
+  g.fillRect(X(-P), Z(-P), INNER * k, INNER * k);
+  g.strokeStyle = "rgba(170,150,120,0.18)";
+  g.lineWidth = 1;
+  for (let x = -P; x <= P; x += 0.3) {
+    g.beginPath();
+    g.moveTo(X(x), Z(-P));
+    g.lineTo(X(x), Z(P));
+    g.stroke();
+  }
+  g.fillStyle = "#b4bd8d";
+  for (const [x, z, r] of [
+    [-1.5, -1.6, 0.45],
+    [1.6, -1.65, 0.4],
+    [-1.75, 1.65, 0.32],
+  ])
+    {
+      g.beginPath();
+      g.arc(X(x), Z(z), r * k, 0, Math.PI * 2);
+      g.fill();
+    }
+  g.strokeStyle = "#c9c1b3";
+  g.lineWidth = 0.35 * k;
+  g.beginPath();
+  g.ellipse(X(0), Z(1.72), 0.9 * k, 0.32 * k, 0, 0, Math.PI * 2);
+  g.stroke();
+
+  // creek, with a paved promenade along both banks
+  g.fillStyle = "#efe7d9";
+  g.fillRect(0, Z(CREEK.z0 - 1.2), S, (CREEK.z1 - CREEK.z0 + 2.4) * k);
+  g.fillStyle = "#6f989b";
+  g.fillRect(0, Z(CREEK.z0), S, (CREEK.z1 - CREEK.z0) * k);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Low-poly date palm: tapered trunk and eight drooping fronds, vertex-coloured. */
+function palmGeometry() {
+  const trunk = new THREE.CylinderGeometry(0.008, 0.015, 0.44, 5);
+  trunk.translate(0, 0.22, 0);
+  paint(trunk, "#8b7658");
+  const fronds = Array.from({ length: 8 }, (_, k) => {
+    const f = new THREE.BoxGeometry(0.2, 0.004, 0.045);
+    f.translate(0.1, 0, 0);
+    f.rotateZ(-0.32 - (k % 2) * 0.22);
+    f.rotateY((k * Math.PI * 2) / 8);
+    f.translate(0, 0.44, 0);
+    return paint(f, k % 2 ? "#6a874b" : "#7b9757");
+  });
+  return merge([trunk, ...fronds]);
+}
+
+function wakeTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 64;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, 256, 0);
+  grad.addColorStop(0, "rgba(255,255,255,0)");
+  grad.addColorStop(1, "rgba(255,255,255,0.85)");
+  g.strokeStyle = grad;
+  g.lineWidth = 3;
+  for (const dy of [-1, 1]) {
+    g.beginPath();
+    g.moveTo(256, 32);
+    g.quadraticCurveTo(140, 32 + dy * 10, 0, 32 + dy * 30);
+    g.stroke();
+  }
+  g.fillStyle = grad;
+  g.globalAlpha = 0.35;
+  g.fillRect(120, 29, 136, 6);
+  const t = new THREE.CanvasTexture(c);
+  return t;
+}
+
+type Mover = { axis: "x" | "z"; lane: number; dir: number; speed: number; phase: number; min: number; max: number };
+
+export default function Surroundings({
+  getState,
+  quality,
+}: {
+  getState: () => SceneState;
+  quality: "high" | "low";
+}) {
+  const r = useMemo(() => {
+    const layout = cityLayout();
+    const rand = rng(3);
+    const parts: THREE.BufferGeometry[] = [];
+    for (const l of [...layout.lots, ...layout.far]) {
+      parts.push(building(l, rand));
+      if (l.w > 1 && rand() < 0.7) {
+        const n = 1 + Math.floor(rand() * 2);
+        for (let i = 0; i < n; i++)
+          parts.push(
+            roofBox(
+              l.x + (rand() - 0.5) * l.w * 0.5,
+              l.h,
+              l.z + (rand() - 0.5) * l.d * 0.5,
+              0.2 + rand() * 0.4,
+              0.06 + rand() * 0.14,
+              0.2 + rand() * 0.4,
+              "#d8d0c3"
+            )
+          );
+      }
+    }
+    const buildings = merge(parts);
+    const ctx = createContextTextures();
+    const buildingMat = new THREE.MeshStandardMaterial({
+      map: ctx.map,
+      emissiveMap: ctx.emissive,
+      emissive: "#ffffff",
+      emissiveIntensity: 0,
+      vertexColors: true,
+      roughness: 0.8,
+      metalness: 0.05,
+    });
+
+    // ground: a big plane, city texture in the middle, desert clamped beyond it
+    const ground = new THREE.PlaneGeometry(500, 500);
+    const pos = ground.attributes.position as THREE.BufferAttribute;
+    const guv = ground.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = -pos.getY(i);
+      guv.setXY(i, (x + EXTENT) / (2 * EXTENT), 1 - (z + EXTENT) / (2 * EXTENT));
+    }
+    ground.rotateX(-Math.PI / 2);
+    const groundTex = groundTexture(layout);
+    groundTex.wrapS = groundTex.wrapT = THREE.ClampToEdgeWrapping;
+    const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 });
+
+    // creek surface; UVs tiled so the ripple map keeps a sensible scale
+    const water = new THREE.PlaneGeometry(500, CREEK.z1 - CREEK.z0);
+    const wuv = water.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < wuv.count; i++) wuv.setXY(i, wuv.getX(i) * 70, wuv.getY(i) * 2.5);
+    const ripple = createRippleTexture();
+    const quay = merge([
+      box(500, 0.05, 0.1, 0, 0.025, CREEK.z0, "#d6cdbf"),
+      box(500, 0.05, 0.1, 0, 0.025, CREEK.z1, "#d6cdbf"),
+    ]);
+    const quayMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+
+    // palms along both banks and around the plaza
+    const palm = palmGeometry();
+    const palmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    const palms: THREE.Matrix4[] = [];
+    const prand = rng(17);
+    const addPalm = (x: number, z: number) => {
+      const s = 0.8 + prand() * 0.45;
+      palms.push(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(x, 0, z),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(0, prand() * Math.PI * 2, (prand() - 0.5) * 0.08)),
+          new THREE.Vector3(s, s, s)
+        )
+      );
+    };
+    for (let x = -45; x <= 45; x += 0.95) {
+      addPalm(x + (prand() - 0.5) * 0.2, CREEK.z0 - 0.45);
+      addPalm(x + (prand() - 0.5) * 0.2, CREEK.z1 + 0.45);
+    }
+    for (let a = 0; a < Math.PI * 2; a += Math.PI / 9) {
+      const x = Math.cos(a) * 2.25;
+      const z = Math.sin(a) * 1.85;
+      if (Math.abs(x) < 2.4 && Math.abs(z) < 1.5) continue;
+      addPalm(x, z);
+    }
+
+    // boats
+    const hull = merge([
+      box(0.56, 0.06, 0.17, 0, 0.03, 0, "#f6f3ee"),
+      box(0.22, 0.07, 0.12, -0.04, 0.095, 0, "#ece8e1"),
+      box(0.18, 0.025, 0.125, -0.03, 0.1, 0, "#33393c"),
+    ]);
+    const boatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35 });
+    const wake = new THREE.PlaneGeometry(1.6, 0.36);
+    wake.rotateX(-Math.PI / 2);
+    wake.translate(-1.05, 0.004, 0);
+    const wakeMap = wakeTexture();
+    const wakeMat = new THREE.MeshBasicMaterial({ map: wakeMap, transparent: true, depthWrite: false, opacity: 0.7 });
+
+    // traffic on the grid roads (never across the creek: there is no bridge here)
+    const car = merge([box(0.12, 0.035, 0.058, 0, 0.0225, 0), box(0.065, 0.026, 0.05, -0.01, 0.052, 0)]);
+    const carMat = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.55 });
+    const crand = rng(41);
+    const movers: Mover[] = [];
+    for (let i = 0; i < 90; i++) {
+      const axis = crand() < 0.5 ? "x" : "z";
+      const road = (Math.floor(crand() * 12) - 6 + 0.5) * PITCH;
+      const dir = crand() < 0.5 ? 1 : -1;
+      const lane = road + dir * 0.24;
+      if (axis === "x" && road > CREEK.z0 - 1.5 && road < CREEK.z1 + 1.5) continue; // promenade
+      const [min, max] = axis === "z" ? (crand() < 0.6 ? [-34, CREEK.z0 - 1.4] : [CREEK.z1 + 1.4, 34]) : [-34, 34];
+      movers.push({ axis, lane, dir, speed: 0.6 + crand() * 0.7, phase: crand() * 100, min, max });
+    }
+    const carColors = ["#f4f4f2", "#d9dadb", "#2a2c2f", "#8d9093", "#f4f4f2", "#7a1f1f", "#1f3550"];
+
+    return {
+      layout,
+      buildings,
+      buildingMat,
+      ctx,
+      ground,
+      groundTex,
+      groundMat,
+      water,
+      ripple,
+      quay,
+      quayMat,
+      palm,
+      palmMat,
+      palms,
+      hull,
+      boatMat,
+      wake,
+      wakeMap,
+      wakeMat,
+      car,
+      carMat,
+      movers,
+      carColors,
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      [r.buildings, r.ground, r.water, r.quay, r.palm, r.hull, r.wake, r.car].forEach((g) => g.dispose());
+      [r.buildingMat, r.groundMat, r.quayMat, r.palmMat, r.boatMat, r.wakeMat, r.carMat].forEach((m) => m.dispose());
+      [r.ctx.map, r.ctx.emissive, r.groundTex, r.ripple, r.wakeMap].forEach((t) => t.dispose());
+    },
+    [r]
+  );
+
+  const palmRef = useRef<THREE.InstancedMesh>(null);
+  const carRef = useRef<THREE.InstancedMesh>(null);
+  const boats = useRef<(THREE.Group | null)[]>([]);
+  const dusk = useRef(getState().dusk);
+  const tmp = useMemo(() => new THREE.Matrix4(), []);
+  const q = useMemo(() => new THREE.Quaternion(), []);
+  const yAxis = useMemo(() => new THREE.Vector3(0, 1, 0), []);
+  const p = useMemo(() => new THREE.Vector3(), []);
+  const one = useMemo(() => new THREE.Vector3(1, 1, 1), []);
+
+  useEffect(() => {
+    const palms = palmRef.current;
+    if (palms) {
+      r.palms.forEach((m, i) => palms.setMatrixAt(i, m));
+      palms.instanceMatrix.needsUpdate = true;
+    }
+    const cars = carRef.current;
+    if (cars) {
+      const c = new THREE.Color();
+      r.movers.forEach((_, i) => cars.setColorAt(i, c.set(r.carColors[i % r.carColors.length])));
+      if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
+    }
+  }, [r]);
+
+  const boatSpecs = useMemo(
+    () => [
+      { z: CREEK.z0 + 2.6, speed: 0.9, phase: 10, dir: 1 },
+      { z: CREEK.z1 - 2.4, speed: 0.6, phase: 70, dir: -1 },
+      { z: (CREEK.z0 + CREEK.z1) / 2, speed: 1.3, phase: 40, dir: 1 },
+    ],
+    []
+  );
+
+  useFrame(({ clock }, dt) => {
+    const t = clock.elapsedTime;
+    dusk.current = damp(dusk.current, getState().dusk, 3, dt);
+    const d = dusk.current;
+    r.buildingMat.emissiveIntensity = d * d * 1.6;
+
+    const cars = carRef.current;
+    if (cars) {
+      r.movers.forEach((m, i) => {
+        const span = m.max - m.min;
+        const s = (((t * m.speed * m.dir + m.phase) % span) + span) % span;
+        const along = m.min + s;
+        if (m.axis === "x") p.set(along, 0, m.lane);
+        else p.set(m.lane, 0, along);
+        q.setFromAxisAngle(yAxis, m.axis === "x" ? (m.dir > 0 ? 0 : Math.PI) : m.dir > 0 ? -Math.PI / 2 : Math.PI / 2);
+        tmp.compose(p, q, one);
+        cars.setMatrixAt(i, tmp);
+      });
+      cars.instanceMatrix.needsUpdate = true;
+    }
+
+    boatSpecs.forEach((b, i) => {
+      const g = boats.current[i];
+      if (!g) return;
+      const x = ((((t * b.speed * b.dir + b.phase) % 120) + 120) % 120) - 60;
+      g.position.set(x, 0.012 + Math.sin(t * 1.7 + i) * 0.004, b.z);
+      g.rotation.set(Math.sin(t * 1.3 + i) * 0.015, b.dir > 0 ? 0 : Math.PI, Math.sin(t * 1.1 + i * 2) * 0.02);
+    });
+  });
+
+  return (
+    <group>
+      <mesh geometry={r.ground} material={r.groundMat} receiveShadow />
+      <mesh geometry={r.buildings} material={r.buildingMat} castShadow receiveShadow />
+      <mesh geometry={r.quay} material={r.quayMat} receiveShadow />
+
+      <mesh geometry={r.water} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}>
+        <MeshReflectorMaterial
+          resolution={quality === "high" ? 1024 : 512}
+          blur={[400, 120]}
+          mixBlur={1.4}
+          mixStrength={3.2}
+          mixContrast={1.05}
+          mirror={0.9}
+          depthScale={0.8}
+          minDepthThreshold={0.4}
+          maxDepthThreshold={1.3}
+          distortion={0.18}
+          distortionMap={r.ripple}
+          color="#5f8d92"
+          metalness={0.35}
+          roughness={0.45}
+        />
+      </mesh>
+
+      <instancedMesh ref={palmRef} args={[r.palm, r.palmMat, r.palms.length]} castShadow receiveShadow />
+      <instancedMesh ref={carRef} args={[r.car, r.carMat, r.movers.length]} castShadow frustumCulled={false} />
+
+      {boatSpecs.map((_, i) => (
+        <group
+          key={i}
+          ref={(el) => {
+            boats.current[i] = el;
+          }}
+        >
+          <mesh geometry={r.hull} material={r.boatMat} castShadow />
+          <mesh geometry={r.wake} material={r.wakeMat} />
+        </group>
+      ))}
+    </group>
+  );
+}
