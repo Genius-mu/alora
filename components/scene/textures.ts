@@ -192,7 +192,7 @@ export function createContextStyles() {
     const ww = w * 0.6;
     const wh = h * 0.58;
     const roll = rand();
-    a.fillStyle = roll < 0.2 ? "#a9a69c" : roll < 0.45 ? "#5e6b6c" : "#6f7d7e";
+    a.fillStyle = roll < 0.2 ? "#9da7a8" : roll < 0.45 ? "#76868a" : "#879598";
     a.fillRect(wx, wy, ww, wh);
     a.fillStyle = "rgba(255,255,255,0.16)";
     a.fillRect(wx, wy, ww, 3);
@@ -280,5 +280,96 @@ export function createScreenTexture() {
     x.fillRect(px, 0, 3, 256);
   }
   const t = toTexture(c, true, 4);
+  return t;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* Nature: water normals, sand detail, palm fronds                                             */
+/* ------------------------------------------------------------------------------------------ */
+
+/** Turn a tileable height function into a tangent-space normal map. */
+function normalMapFrom(S: number, height: (u: number, v: number) => number, strength: number, repeat: number) {
+  const [c, x] = makeCanvas(S, S);
+  const img = x.createImageData(S, S);
+  const h = new Float32Array(S * S);
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) h[j * S + i] = height(i / S, j / S);
+  const at = (i: number, j: number) => h[((j + S) % S) * S + ((i + S) % S)];
+  for (let j = 0; j < S; j++)
+    for (let i = 0; i < S; i++) {
+      const dx = (at(i + 1, j) - at(i - 1, j)) * strength;
+      const dy = (at(i, j + 1) - at(i, j - 1)) * strength;
+      const l = Math.hypot(dx, dy, 1);
+      const o = (j * S + i) * 4;
+      img.data[o] = ((-dx / l) * 0.5 + 0.5) * 255;
+      img.data[o + 1] = ((-dy / l) * 0.5 + 0.5) * 255;
+      img.data[o + 2] = ((1 / l) * 0.5 + 0.5) * 255;
+      img.data[o + 3] = 255;
+    }
+  x.putImageData(img, 0, 0);
+  const t = toTexture(c, false, 8);
+  t.repeat.set(repeat, repeat);
+  return t;
+}
+
+/** Small wind-driven wavelets: a sum of tileable travelling sines at many angles. */
+export function createWaterNormalTexture() {
+  const rand = rng(21);
+  const waves = Array.from({ length: 34 }, () => {
+    const kx = Math.round((rand() - 0.5) * 22) || 1;
+    const ky = Math.round((rand() - 0.5) * 22);
+    return { kx, ky, a: Math.pow(Math.hypot(kx, ky), -1.4), p: rand() * Math.PI * 2 };
+  });
+  const TAU = Math.PI * 2;
+  return normalMapFrom(256, (u, v) => waves.reduce((s, w) => s + Math.sin(TAU * (w.kx * u + w.ky * v) + w.p) * w.a, 0), 4, 1);
+}
+
+/** Wind ripples in sand: fine parallel crests, broken up with a little noise. */
+export function createSandNormalTexture() {
+  const rand = rng(33);
+  const TAU = Math.PI * 2;
+  const bumps = Array.from({ length: 10 }, () => ({ kx: Math.floor(rand() * 5) + 1, ky: Math.floor(rand() * 5), p: rand() * TAU }));
+  return normalMapFrom(
+    256,
+    (u, v) => {
+      const warp = bumps.reduce((s, b) => s + Math.sin(TAU * (b.kx * u + b.ky * v) + b.p), 0) * 0.04;
+      const ripple = Math.sin(TAU * (14 * v + 3 * u + warp * 6));
+      return Math.pow(ripple * 0.5 + 0.5, 1.6) + warp;
+    },
+    4,
+    1
+  );
+}
+
+/** A single palm frond: central rib with drooping leaflets, drawn with alpha for cut-out. */
+export function createFrondTexture() {
+  const W = 128;
+  const H = 512;
+  const [c, x] = makeCanvas(W, H);
+  const rand = rng(51);
+  x.clearRect(0, 0, W, H);
+  x.lineCap = "round";
+  // rib runs from the base (bottom) to the tip (top)
+  for (let y = H - 8; y > 10; y -= 7) {
+    const t = 1 - y / H; // 0 at base → 1 at tip
+    const len = (W / 2 - 4) * Math.sin(Math.min(1, t * 1.25) * Math.PI) * (0.85 + rand() * 0.25);
+    for (const side of [-1, 1]) {
+      const shade = 70 + Math.floor(rand() * 40);
+      x.strokeStyle = `rgb(${shade - 20},${shade + 40},${shade - 35})`;
+      x.lineWidth = 2.2 + rand() * 1.4;
+      x.beginPath();
+      x.moveTo(W / 2, y);
+      x.quadraticCurveTo(W / 2 + side * len * 0.5, y - 10, W / 2 + side * len, y - 20 - rand() * 14);
+      x.stroke();
+    }
+  }
+  x.strokeStyle = "#6d6a3c";
+  x.lineWidth = 4;
+  x.beginPath();
+  x.moveTo(W / 2, H);
+  x.lineTo(W / 2, 6);
+  x.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   return t;
 }

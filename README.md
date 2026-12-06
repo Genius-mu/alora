@@ -14,7 +14,7 @@ Open http://localhost:3000
 
 ## What's on the page
 
-1. **Scroll-scrubbed video hero.** Scrolling plays your tower clip forward and back. An illustrated desert-sky fallback shows until you add a video.
+1. **3D hero.** The camera starts low over the Creek looking up the water at the finished tower, then rises along the facade as you scroll.
 2. **Overview.** Key facts: location, developer, storeys, residences, handover, starting price.
 3. **3D tower story** (the main feature). A code-built twisting tower that:
    - rises floor by floor as you scroll ("The rise")
@@ -30,24 +30,31 @@ Open http://localhost:3000
 
 All content lives in `lib/data.ts`. Edit it there to change names, prices, floors or rooms.
 
-## Adding the hero video
+## How the 3D works
 
-1. Generate a 6–10 s clip (e.g. Google Flow). Prompt idea:
-   > Slow cinematic drone shot rising up the glass facade of a slender twisting luxury skyscraper beside a calm creek in Dubai, bright desert daylight, soft warm haze, pale sand and white tones, no people, no text, photorealistic.
-2. Re-encode it so **every frame is a keyframe**. Without this, scrubbing is choppy:
+There is **one** WebGL canvas for the whole page (`components/SceneLayer.tsx`). It sits fixed behind the content; the hero and the tower story are transparent windows onto it. The shot switches from hero to story while the Overview section covers it, and rendering stops whenever neither window is on screen.
 
-   ```bash
-   ffmpeg -i input.mp4 -an -vf "scale=1920:-2" -vcodec libx264 -g 1 -crf 22 -preset veryfast -movflags +faststart public/videos/hero.mp4
-   ```
+What makes it look real:
+- a physical sky with a real sun disc (Preetham model), also captured as the reflection on the glass and water
+- desert that swells into wind-shaped dunes out to the horizon, with the Creek carved through it (`components/scene/nature.ts`)
+- water with moving wind wavelets and Fresnel sky reflection
+- date palms with cut-out fronds that sway in the wind, each on its own rhythm
+- a flock of birds circling over the Creek (`components/scene/Birds.tsx`)
 
-3. Save it as `public/videos/hero.mp4` and refresh.
+What keeps it light:
+- no post-processing: tone mapping and antialiasing come from the renderer (no AO, bloom or vignette passes)
+- no mirror reflector (that re-rendered the whole scene every frame)
+- the sky reflection is re-captured about 20 times over the scroll, not every few pixels
+- the far skyline and cars don't cast shadows; shadows are plain soft shadow maps
+- resolution capped at 1.25× on desktop; a performance monitor drops quality on slow devices
+- story cards use a solid background instead of backdrop blur over the live canvas
 
 ## Tuning the 3D
 
-In `components/TowerScene.tsx`:
-- `useFloors()`: the taper (`width`/`depth`) and twist (`rot`) of the tower
-- `CameraRig`: orbit speed (`angle`), zoom per section (`radius`)
-- material colours: glass `#bcd6da`, highlight glow `#d9a35a`
+- Camera paths: `heroPose()` and `storyPose()` in `components/scene/CameraRig.tsx`
+- Light, sky and haze: `components/scene/Atmosphere.tsx`
+- Dune height and shape: `desertHeight()` in `components/scene/nature.ts`
+- Quality tiers (resolution, shadows, bird and palm counts): `components/scene/quality.ts`
 
 ## Notes
 

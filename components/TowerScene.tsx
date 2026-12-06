@@ -1,33 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";
-import { hero, heroState, story, storyState, type SceneState } from "@/lib/story";
+import * as THREE from "three";
+import { currentState } from "@/lib/story";
 import Atmosphere from "./scene/Atmosphere";
+import Birds from "./scene/Birds";
 import CameraRig from "./scene/CameraRig";
 import Crane from "./scene/Crane";
-import Effects from "./scene/Effects";
 import Surroundings from "./scene/Surroundings";
 import Tower from "./scene/Tower";
 import { createFacadeTextures } from "./scene/textures";
 import { QUALITY, TIERS, initialQuality, type Quality } from "./scene/quality";
 
-export type SceneMode = "story" | "hero";
+/** Filmic tone mapping straight from the renderer: no post-processing passes needed. */
+function Renderer() {
+  const { gl } = useThree();
+  useEffect(() => {
+    gl.toneMapping = THREE.ACESFilmicToneMapping;
+    gl.toneMappingExposure = 0.86;
+  }, [gl]);
+  return null;
+}
 
-function Contents({
-  mode,
-  quality,
-  onReady,
-}: {
-  mode: SceneMode;
-  quality: Quality;
-  onReady?: () => void;
-}) {
-  const getState = useMemo<() => SceneState>(
-    () => (mode === "hero" ? () => heroState(hero.progress) : () => storyState(story.progress)),
-    [mode]
-  );
+function Contents({ quality, onReady }: { quality: Quality; onReady?: () => void }) {
+  const getState = currentState;
   const facade = useMemo(createFacadeTextures, []);
   useEffect(
     () => () => {
@@ -45,59 +43,50 @@ function Contents({
     requestAnimationFrame(() => onReady?.());
   });
 
-  const dbg = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
   return (
     <>
+      <Renderer />
       <Atmosphere getState={getState} quality={quality} />
-      {!dbg.has("notower") && <Tower getState={getState} facade={facade} />}
-      {mode === "story" && !dbg.has("nocrane") && <Crane getState={getState} />}
-      {!dbg.has("nocity") && <Surroundings getState={getState} quality={quality} />}
-      <CameraRig mode={mode} />
-      {!dbg.has("nofx") && <Effects quality={quality} />}
+      <Tower getState={getState} facade={facade} />
+      <Crane getState={getState} />
+      <Surroundings getState={getState} quality={quality} />
+      <Birds count={QUALITY[quality].birds} />
+      <CameraRig />
     </>
   );
 }
 
-export default function TowerScene({ mode = "story", onReady }: { mode?: SceneMode; onReady?: () => void }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(true);
+/**
+ * The page's single WebGL canvas. It sits fixed behind the content; the hero and the
+ * tower story are transparent windows onto it. `active` stops rendering entirely while
+ * neither is on screen.
+ */
+export default function TowerScene({ active, onReady }: { active: boolean; onReady?: () => void }) {
   const [ready, setReady] = useState(false);
   const [quality, setQuality] = useState<Quality>(initialQuality);
-  // the shadow filter is baked into every shader, so it is chosen once
-  const [softShadows] = useState(() => QUALITY[quality].softShadows);
-
-  // stop rendering entirely while the canvas is off-screen
-  useEffect(() => {
-    const el = wrap.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { rootMargin: "200px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
+  // shadows are compiled into every shader, so they are chosen once at start-up
+  const [shadows] = useState(() => QUALITY[quality].shadows);
 
   return (
-    <div ref={wrap} className="h-full w-full">
-      <Canvas
-        shadows={typeof window !== "undefined" && window.location.search.includes("noshadow") ? false : softShadows ? "soft" : true}
-        dpr={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("dpr") ? Number(new URLSearchParams(window.location.search).get("dpr")) : QUALITY[quality].dpr}
-        // keep rendering until the first frame has compiled, so scrolling in never hitches
-        frameloop={visible || !ready ? "always" : "never"}
-        camera={{ fov: 35, position: [20, 10, 34], near: 0.1, far: 1200 }}
-        gl={{ antialias: false, powerPreference: "high-performance", stencil: false }}
-      >
-        <PerformanceMonitor
-          flipflops={2}
-          onDecline={() => setQuality((q) => TIERS[Math.min(TIERS.length - 1, TIERS.indexOf(q) + 1)])}
-        />
-        <Contents
-          mode={mode}
-          quality={quality}
-          onReady={() => {
-            setReady(true);
-            onReady?.();
-          }}
-        />
-      </Canvas>
-    </div>
+    <Canvas
+      shadows={shadows}
+      dpr={[0.75, QUALITY[quality].dpr]}
+      // keep rendering until the first frame has compiled, so scrolling in never hitches
+      frameloop={active || !ready ? "always" : "never"}
+      camera={{ fov: 35, position: [20, 10, 34], near: 0.1, far: 1500 }}
+      gl={{ antialias: quality !== "low", powerPreference: "high-performance", stencil: false }}
+    >
+      <PerformanceMonitor
+        flipflops={2}
+        onDecline={() => setQuality((q) => TIERS[Math.min(TIERS.length - 1, TIERS.indexOf(q) + 1)])}
+      />
+      <Contents
+        quality={quality}
+        onReady={() => {
+          setReady(true);
+          onReady?.();
+        }}
+      />
+    </Canvas>
   );
 }

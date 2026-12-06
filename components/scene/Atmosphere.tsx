@@ -14,8 +14,8 @@ const DAY = {
   sun: new THREE.Color("#fff0da"),
   sky: new THREE.Color("#cddcea"),
   ground: new THREE.Color("#d8c19c"),
-  fog: new THREE.Color("#dcd9d2"),
-  envGround: new THREE.Color("#b9a384"),
+  fog: new THREE.Color("#e3d7c3"),
+  envGround: new THREE.Color("#8f7f69"),
 };
 const DUSK = {
   sun: new THREE.Color("#ff8a3d"),
@@ -64,7 +64,7 @@ export default function Atmosphere({
   const hazeRef = useRef<THREE.Mesh>(null);
 
   const r = useMemo(() => {
-    const fog = new THREE.Fog(DAY.fog.clone(), 45, 230);
+    const fog = new THREE.Fog(DAY.fog.clone(), 70, 340);
     const target = new THREE.Object3D();
     target.position.set(0, 5, 0);
 
@@ -90,7 +90,13 @@ export default function Atmosphere({
       side: THREE.BackSide,
       fog: false,
     });
-    return { fog, target, envScene, envSky, envGround, envGroundMat, hazeMap, hazeGeo, hazeMat };
+    // the visible sky: the same physical model at full resolution, with a real sun disc
+    const sky = new Sky();
+    sky.scale.setScalar(1200);
+    sky.material.depthWrite = false;
+    sky.renderOrder = -2;
+    sky.frustumCulled = false;
+    return { fog, target, envScene, envSky, envGround, envGroundMat, hazeMap, hazeGeo, hazeMat, sky };
   }, []);
 
   const pmrem = useMemo(() => new THREE.PMREMGenerator(gl), [gl]);
@@ -108,6 +114,8 @@ export default function Atmosphere({
       envState.rt?.dispose();
       envState.rt = null;
       envState.last = -1;
+      r.sky.geometry.dispose();
+      r.sky.material.dispose();
       r.envSky.geometry.dispose();
       r.envSky.material.dispose();
       r.envGround.geometry.dispose();
@@ -145,24 +153,25 @@ export default function Atmosphere({
     if (sun) {
       sun.position.copy(sunDir).multiplyScalar(70).add(r.target.position);
       sun.color.copy(DAY.sun).lerp(DUSK.sun, k);
-      sun.intensity = lerp(2.3, 1.45, k);
+      sun.intensity = lerp(3.1, 1.7, k);
     }
     const hemi = hemiRef.current;
     if (hemi) {
       hemi.color.copy(DAY.sky).lerp(DUSK.sky, k);
       hemi.groundColor.copy(DAY.ground).lerp(DUSK.ground, k);
-      hemi.intensity = lerp(0.38, 0.22, k);
+      hemi.intensity = lerp(0.26, 0.16, k);
     }
     r.fog.color.copy(DAY.fog).lerp(DUSK.fog, k);
     r.hazeMat.color.copy(r.fog.color);
-    scene.environmentIntensity = lerp(0.5, 0.36, k);
+    scene.environmentIntensity = lerp(0.72, 0.42, k);
+    setSky(r.sky, sunDir, k);
 
     // the haze ring follows the camera so it always sits on the horizon
     const haze = hazeRef.current;
     if (haze) haze.position.set(camera.position.x, camera.position.y + 10, camera.position.z);
 
     // re-capture the reflected sky only when the light has visibly changed
-    if (Math.abs(k - env.current.last) > 0.012) {
+    if (Math.abs(k - env.current.last) > 0.05) {
       setSky(r.envSky, sunDir, k);
       r.envGroundMat.color.copy(DAY.envGround).lerp(DUSK.envGround, k);
       const rt = pmrem.fromScene(r.envScene, 0, 0.1, 200);
@@ -170,7 +179,6 @@ export default function Atmosphere({
       env.current.rt = rt;
       env.current.last = k;
       scene.environment = rt.texture;
-      scene.background = rt.texture;
       // reflective materials take the map directly so their own intensity applies
       scene.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
@@ -184,6 +192,7 @@ export default function Atmosphere({
 
   return (
     <>
+      <primitive object={r.sky} />
       <mesh ref={hazeRef} geometry={r.hazeGeo} material={r.hazeMat} renderOrder={-1} />
       <hemisphereLight ref={hemiRef} intensity={0.7} />
       <directionalLight
