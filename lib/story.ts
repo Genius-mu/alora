@@ -4,6 +4,12 @@ import { storyPanels, TOTAL_FLOORS } from "./data";
 // Plain objects (not React state) so the canvases never re-render on scroll.
 export const story = { progress: 0 };
 export const hero = { progress: 0 };
+/**
+ * One canvas renders the whole page. `mode` says which shot it is showing:
+ * the finished tower behind the hero, or the build story further down.
+ * It flips while the opaque Overview section covers the canvas, so the switch is never seen.
+ */
+export const stage: { mode: "hero" | "story"; cut: number } = { mode: "hero", cut: 0 };
 
 export const PANEL_COUNT = storyPanels.length;
 
@@ -61,4 +67,9 @@ export function heroState(progress: number): SceneState {
     crown: false,
     dusk: 0.18 + progress * 0.22,
   };
+}
+
+/** The state for whichever shot the shared canvas is currently showing. */
+export function currentState(): SceneState {
+  return stage.mode === "hero" ? heroState(hero.progress) : storyState(story.progress);
 }

@@ -2,12 +2,19 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { MeshReflectorMaterial } from "@react-three/drei";
 import * as THREE from "three";
 import type { SceneState } from "@/lib/story";
 import { QUALITY, type Quality } from "./quality";
 import { box, merge, paint } from "./geometry";
-import { createContextStyles, createRippleTexture, rng, type ContextStyle } from "./textures";
+import {
+  createContextStyles,
+  createFrondTexture,
+  createSandNormalTexture,
+  createWaterNormalTexture,
+  rng,
+  type ContextStyle,
+} from "./textures";
+import { createDesert, palmCrownGeometry, palmTrunkGeometry, wind, withWindSway } from "./nature";
 
 const damp = THREE.MathUtils.damp;
 
@@ -93,8 +100,9 @@ function cityLayout() {
 
   // far skyline: hazy silhouettes, with a denser downtown cluster toward the sunset
   const far: Lot[] = [];
-  for (let i = 0; i < 110; i++) {
-    const downtown = i < 26;
+  // only the downtown cluster: lone boxes scattered in open desert read as fake
+  for (let i = 0; i < 34; i++) {
+    const downtown = true;
     const ang = downtown ? 0.55 + (rand() - 0.5) * 0.5 : rand() * Math.PI * 2;
     const dist = downtown ? 95 + rand() * 30 : 68 + rand() * 70;
     const tall = downtown ? rand() < 0.55 : rand() < 0.08;
@@ -249,22 +257,6 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
   return t;
 }
 
-/** Low-poly date palm: tapered trunk and eight drooping fronds, vertex-coloured. */
-function palmGeometry() {
-  const trunk = new THREE.CylinderGeometry(0.008, 0.015, 0.44, 5);
-  trunk.translate(0, 0.22, 0);
-  paint(trunk, "#8b7658");
-  const fronds = Array.from({ length: 8 }, (_, k) => {
-    const f = new THREE.BoxGeometry(0.2, 0.004, 0.045);
-    f.translate(0.1, 0, 0);
-    f.rotateZ(-0.32 - (k % 2) * 0.22);
-    f.rotateY((k * Math.PI * 2) / 8);
-    f.translate(0, 0.44, 0);
-    return paint(f, k % 2 ? "#6a874b" : "#7b9757");
-  });
-  return merge([trunk, ...fronds]);
-}
-
 function wakeTexture() {
   const c = document.createElement("canvas");
   c.width = 256;
@@ -301,13 +293,16 @@ export default function Surroundings({
     const layout = cityLayout();
     const rand = rng(3);
     const styles = createContextStyles();
-    const parts: THREE.BufferGeometry[][] = [[], [], []];
+    // near blocks cast shadows; the hazy far skyline never reaches the shadow camera, so it doesn't
+    const parts: THREE.BufferGeometry[][] = [[], [], [], [], [], []];
+    const farSet = new Set(layout.far);
     for (const l of [...layout.lots, ...layout.far]) {
-      parts[l.style].push(building(l, styles[l.style], rand));
+      const bucket = l.style + (farSet.has(l) ? 3 : 0);
+      parts[bucket].push(building(l, styles[l.style], rand));
       if (l.w > 1 && rand() < 0.7) {
         const n = 1 + Math.floor(rand() * 2);
         for (let i = 0; i < n; i++)
-          parts[l.style].push(
+          parts[bucket].push(
             roofBox(
               l.x + (rand() - 0.5) * l.w * 0.5,
               l.h,
@@ -320,7 +315,7 @@ export default function Surroundings({
           );
       }
     }
-    const buildings = parts.map((p) => merge(p));
+    const buildings = parts.map((p) => (p.length ? merge(p) : new THREE.BufferGeometry()));
     const buildingMats = styles.map(
       (st, i) =>
         new THREE.MeshStandardMaterial({
@@ -335,7 +330,7 @@ export default function Surroundings({
     );
 
     // ground: a big plane, city texture in the middle, desert clamped beyond it
-    const ground = new THREE.PlaneGeometry(500, 500);
+    const ground = new THREE.PlaneGeometry(2 * EXTENT, 2 * EXTENT);
     const pos = ground.attributes.position as THREE.BufferAttribute;
     const guv = ground.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
@@ -348,23 +343,48 @@ export default function Surroundings({
     groundTex.wrapS = groundTex.wrapT = THREE.ClampToEdgeWrapping;
     const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 });
 
-    // creek surface; UVs tiled so the ripple map keeps a sensible scale
-    const water = new THREE.PlaneGeometry(500, CREEK.z1 - CREEK.z0);
+    // creek: runs out to the horizon through a channel carved in the dunes. It reflects the
+    // captured sky (Fresnel makes it mirror-like at grazing angles) and wind wavelets break the
+    // reflection up. No second scene render, unlike a mirror reflector.
+    const WATER_LEN = 1500;
+    const water = new THREE.PlaneGeometry(WATER_LEN, CREEK.z1 - CREEK.z0 + 2);
     const wuv = water.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < wuv.count; i++) wuv.setXY(i, wuv.getX(i) * 70, wuv.getY(i) * 2.5);
-    const ripple = createRippleTexture();
-    // fallback creek for weak GPUs: reflects the sky only, no second scene render
-    const plainWater = new THREE.MeshStandardMaterial({ color: "#3f6765", metalness: 0.7, roughness: 0.16 });
-    plainWater.userData.envBoost = 1.1;
+    const wpos = water.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < wuv.count; i++) wuv.setXY(i, wpos.getX(i) * 0.35, wpos.getY(i) * 0.35);
+    const waterNormal = createWaterNormalTexture();
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: "#173f43",
+      roughness: 0.07,
+      metalness: 0.0,
+      normalMap: waterNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+    });
+    waterMat.userData.envBoost = 1.3;
+
+    // desert all around, swelling into dunes on the horizon
+    const desert = createDesert(CREEK);
+    const sandNormal = createSandNormalTexture();
+    const desertMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.97,
+      normalMap: sandNormal,
+      normalScale: new THREE.Vector2(0.14, 0.14),
+    });
     const quay = merge([
-      box(500, 0.05, 0.1, 0, 0.025, CREEK.z0, "#d6cdbf"),
-      box(500, 0.05, 0.1, 0, 0.025, CREEK.z1, "#d6cdbf"),
+      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z0, "#d6cdbf"),
+      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z1, "#d6cdbf"),
     ]);
     const quayMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
 
     // palms along both banks and around the plaza
-    const palm = palmGeometry();
-    const palmMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    const palmTrunk = palmTrunkGeometry();
+    const palmCrown = palmCrownGeometry();
+    const frondTex = createFrondTexture();
+    const trunkMat = withWindSway(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), "palm-trunk");
+    const crownMat = withWindSway(
+      new THREE.MeshStandardMaterial({ map: frondTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 }),
+      "palm-crown"
+    );
     const palms: THREE.Matrix4[] = [];
     const prand = rng(17);
     const addPalm = (x: number, z: number) => {
@@ -426,12 +446,18 @@ export default function Surroundings({
       groundTex,
       groundMat,
       water,
-      ripple,
-      plainWater,
+      waterNormal,
+      waterMat,
+      desert,
+      sandNormal,
+      desertMat,
       quay,
       quayMat,
-      palm,
-      palmMat,
+      palmTrunk,
+      palmCrown,
+      frondTex,
+      trunkMat,
+      crownMat,
       palms,
       hull,
       boatMat,
@@ -447,19 +473,21 @@ export default function Surroundings({
 
   useEffect(
     () => () => {
-      [...r.buildings, r.ground, r.water, r.quay, r.palm, r.hull, r.wake, r.car].forEach((g) => g.dispose());
-      [...r.buildingMats, r.plainWater, r.groundMat, r.quayMat, r.palmMat, r.boatMat, r.wakeMat, r.carMat].forEach((m) => m.dispose());
+      [...r.buildings, r.ground, r.water, r.desert, r.quay, r.palmTrunk, r.palmCrown, r.hull, r.wake, r.car].forEach((g) => g.dispose());
+      [...r.buildingMats, r.waterMat, r.desertMat, r.groundMat, r.quayMat, r.trunkMat, r.crownMat, r.boatMat, r.wakeMat, r.carMat].forEach((m) => m.dispose());
       r.styles.forEach((st) => {
         st.map.dispose();
         st.emissive.dispose();
       });
-      [r.groundTex, r.ripple, r.wakeMap].forEach((t) => t.dispose());
+      [r.groundTex, r.waterNormal, r.sandNormal, r.frondTex, r.wakeMap].forEach((t) => t.dispose());
     },
     [r]
   );
 
-  const reflector = QUALITY[quality].reflector;
-  const palmRef = useRef<THREE.InstancedMesh>(null);
+  const palmEvery = QUALITY[quality].palmsEvery;
+  const palmCount = Math.ceil(r.palms.length / palmEvery);
+  const trunkRef = useRef<THREE.InstancedMesh>(null);
+  const crownRef = useRef<THREE.InstancedMesh>(null);
   const carRef = useRef<THREE.InstancedMesh>(null);
   const boats = useRef<(THREE.Group | null)[]>([]);
   const dusk = useRef(getState().dusk);
@@ -470,10 +498,11 @@ export default function Surroundings({
   const one = useMemo(() => new THREE.Vector3(1, 1, 1), []);
 
   useEffect(() => {
-    const palms = palmRef.current;
-    if (palms) {
-      r.palms.forEach((m, i) => palms.setMatrixAt(i, m));
+    for (const palms of [trunkRef.current, crownRef.current]) {
+      if (!palms) continue;
+      r.palms.filter((_, i) => i % palmEvery === 0).forEach((m, i) => palms.setMatrixAt(i, m));
       palms.instanceMatrix.needsUpdate = true;
+      palms.computeBoundingSphere();
     }
     const cars = carRef.current;
     if (cars) {
@@ -481,7 +510,7 @@ export default function Surroundings({
       r.movers.forEach((_, i) => cars.setColorAt(i, c.set(r.carColors[i % r.carColors.length])));
       if (cars.instanceColor) cars.instanceColor.needsUpdate = true;
     }
-  }, [r]);
+  }, [r, palmEvery]);
 
   const boatSpecs = useMemo(
     () => [
@@ -494,6 +523,8 @@ export default function Surroundings({
 
   useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime;
+    wind.uTime.value = t;
+    r.waterNormal.offset.set(t * 0.03, t * 0.017);
     dusk.current = damp(dusk.current, getState().dusk, 3, dt);
     const d = dusk.current;
     for (const m of r.buildingMats) m.emissiveIntensity = d * d * 1.25;
@@ -525,41 +556,22 @@ export default function Surroundings({
   return (
     <group>
       <mesh geometry={r.ground} material={r.groundMat} receiveShadow />
+      <mesh geometry={r.desert} material={r.desertMat} receiveShadow />
       {r.buildings.map((g, i) => (
-        <mesh key={i} geometry={g} material={r.buildingMats[i]} castShadow receiveShadow />
+        <mesh key={i} geometry={g} material={r.buildingMats[i % 3]} castShadow={i < 3} receiveShadow={i < 3} />
       ))}
       <mesh geometry={r.quay} material={r.quayMat} receiveShadow />
+      <mesh
+        geometry={r.water}
+        material={r.waterMat}
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}
+        receiveShadow
+      />
 
-      {reflector > 0 ? (
-      <mesh geometry={r.water} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}>
-        <MeshReflectorMaterial
-          resolution={reflector}
-          blur={[400, 120]}
-          mixBlur={1.4}
-          mixStrength={2.2}
-          mixContrast={1.05}
-          mirror={0.75}
-          depthScale={0.8}
-          minDepthThreshold={0.4}
-          maxDepthThreshold={1.3}
-          distortion={0.18}
-          distortionMap={r.ripple}
-          color="#4d7774"
-          metalness={0.35}
-          roughness={0.45}
-        />
-      </mesh>
-      ) : (
-        <mesh
-          geometry={r.water}
-          material={r.plainWater}
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[0, 0.012, (CREEK.z0 + CREEK.z1) / 2]}
-        />
-      )}
-
-      <instancedMesh ref={palmRef} args={[r.palm, r.palmMat, r.palms.length]} castShadow receiveShadow />
-      <instancedMesh ref={carRef} args={[r.car, r.carMat, r.movers.length]} castShadow frustumCulled={false} />
+      <instancedMesh key={`t${palmCount}`} ref={trunkRef} args={[r.palmTrunk, r.trunkMat, palmCount]} castShadow receiveShadow />
+      <instancedMesh key={`c${palmCount}`} ref={crownRef} args={[r.palmCrown, r.crownMat, palmCount]} castShadow receiveShadow />
+      <instancedMesh ref={carRef} args={[r.car, r.carMat, r.movers.length]} frustumCulled={false} />
 
       {boatSpecs.map((_, i) => (
         <group

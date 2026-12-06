@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { TOTAL_FLOORS } from "@/lib/data";
-import { hero, story, storyState } from "@/lib/story";
+import { hero, stage, story, storyState } from "@/lib/story";
 import { FLOOR_H, TOWER_H } from "./geometry";
 
 const { lerp, clamp } = THREE.MathUtils;
@@ -61,17 +61,18 @@ function storyPose(wide: boolean): Pose {
 
 function heroPose(wide: boolean): Pose {
   const p = ease(clamp(hero.progress, 0, 1));
-  const radius = lerp(36, 15, p);
+  const radius = lerp(34, 16, p);
   return {
-    angle: lerp(0.32, 1.0, p),
+    // over the Creek, looking up the water at the tower, then rising along the facade
+    angle: lerp(1.36, 0.95, p),
     radius,
-    y: lerp(1.4, 17.8, p),
-    lookY: lerp(7.2, 14, p),
+    y: lerp(1.1, 16.5, p),
+    lookY: lerp(8.2, 14, p),
     offset: wide ? radius * 0.17 : 0,
   };
 }
 
-export default function CameraRig({ mode }: { mode: "hero" | "story" }) {
+export default function CameraRig() {
   const { camera, size } = useThree();
   const pos = useRef<THREE.Vector3 | null>(null);
   const look = useRef<THREE.Vector3 | null>(null);
@@ -80,11 +81,14 @@ export default function CameraRig({ mode }: { mode: "hero" | "story" }) {
   const tmpLook = useMemo(() => new THREE.Vector3(), []);
   const right = useMemo(() => new THREE.Vector3(), []);
 
+  const cut = useRef(stage.cut);
+
   useEffect(listen, []);
 
   useFrame(({ clock }, dt) => {
     const wide = size.width >= 1024;
     const portrait = size.width < size.height;
+    const mode = stage.mode;
     const pose = mode === "hero" ? heroPose(wide) : storyPose(wide);
     const t = clock.elapsedTime;
 
@@ -103,6 +107,12 @@ export default function CameraRig({ mode }: { mode: "hero" | "story" }) {
     );
     tmpLook.set(0, pose.lookY - (portrait ? radius * 0.08 : 0), 0).addScaledVector(right, -pose.offset);
 
+    if (cut.current !== stage.cut && pos.current && look.current) {
+      // the shot changed while the canvas was covered: jump straight to the new framing
+      cut.current = stage.cut;
+      pos.current.copy(tmpPos);
+      look.current.copy(tmpLook);
+    }
     if (!pos.current || !look.current) {
       // first frame: start further out and higher, then glide in
       pos.current = tmpPos.clone().multiplyScalar(1.35).add(new THREE.Vector3(0, 4, 0));

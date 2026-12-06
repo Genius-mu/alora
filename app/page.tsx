@@ -1,5 +1,6 @@
 import Nav from "@/components/Nav";
-import HeroVideo from "@/components/HeroVideo";
+import Hero from "@/components/Hero";
+import SceneLayer from "@/components/SceneLayer";
 import Overview from "@/components/Overview";
 import TowerStory from "@/components/TowerStory";
 import UnitsTable from "@/components/UnitsTable";
@@ -13,8 +14,9 @@ import Footer from "@/components/Footer";
 export default function Home() {
   return (
     <main>
+      <SceneLayer />
       <Nav />
-      <HeroVideo />
+      <Hero />
       <Overview />
       <TowerStory />
       <UnitsTable />
