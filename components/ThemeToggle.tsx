@@ -24,7 +24,7 @@ export default function ThemeToggle() {
       }}
       aria-label={next === "dark" ? "Switch to night view" : "Switch to day view"}
       title={next === "dark" ? "Night view" : "Day view"}
-      className="grid h-10 w-10 place-items-center rounded-full border border-ink/15 bg-sand/70 text-ink transition hover:border-ink/40"
+      className="grid h-10 w-10 place-items-center rounded-full border border-ink/15 bg-sand/30 text-ink transition hover:border-ink/40"
     >
       {t === "dark" ? (
         <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6">
