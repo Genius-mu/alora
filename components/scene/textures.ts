@@ -184,7 +184,7 @@ function lamp(e: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 
 export function createContextStyles() {
   // 0: rendered residential blocks with punched windows and balcony lines
-  const residential = contextStyle(23, "#efe6d8", 0.3, (a, e, x, y, w, h, rand) => {
+  const residential = contextStyle(23, "#e8dcc8", 0.3, (a, e, x, y, w, h, rand) => {
     a.fillStyle = "#e2d8c8";
     a.fillRect(x, y + h - 12, w, 7);
     const wx = x + w * 0.2;
@@ -192,7 +192,7 @@ export function createContextStyles() {
     const ww = w * 0.6;
     const wh = h * 0.58;
     const roll = rand();
-    a.fillStyle = roll < 0.2 ? "#9da7a8" : roll < 0.45 ? "#76868a" : "#879598";
+    a.fillStyle = roll < 0.2 ? "#7f8a8c" : roll < 0.45 ? "#4f5e63" : "#65767a";
     a.fillRect(wx, wy, ww, wh);
     a.fillStyle = "rgba(255,255,255,0.16)";
     a.fillRect(wx, wy, ww, 3);
@@ -215,10 +215,10 @@ export function createContextStyles() {
     if (rand() < 0.28) lamp(e, x + 2, y + 2, w - 4, h - sp - 2, rand);
   });
   // 2: offices with continuous ribbon windows
-  const office = contextStyle(47, "#f0ece4", 0.3, (a, e, x, y, w, h, rand) => {
+  const office = contextStyle(47, "#e2ded7", 0.3, (a, e, x, y, w, h, rand) => {
     const top = y + h * 0.18;
     const gh = h * 0.5;
-    a.fillStyle = "#60767a";
+    a.fillStyle = "#3e555b";
     a.fillRect(x, top, w, gh);
     a.fillStyle = "rgba(255,255,255,0.14)";
     a.fillRect(x, top, w, 3);

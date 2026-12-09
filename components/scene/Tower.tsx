@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { theme } from "@/lib/theme";
 import { TOTAL_FLOORS } from "@/lib/data";
 import type { SceneState } from "@/lib/story";
 import {
@@ -188,7 +189,8 @@ export default function Tower({
     const range = st.floors;
     a.focus = damp(a.focus, range ? 1 : 0, 4, dt);
     a.dusk = damp(a.dusk, st.dusk, 3, dt);
-    const lit = 0.08 + a.dusk * a.dusk * 2.6;
+    const night = theme.night;
+    const lit = 0.08 + Math.max(a.dusk * a.dusk * 2.6, night * 1.7);
 
     for (let i = 0; i < N; i++) {
       const g = groups.current[i];
@@ -231,8 +233,8 @@ export default function Tower({
     // podium pool + crown respond to the amenities panel and to dusk
     a.crown = damp(a.crown, st.crown ? 1 : 0, 5, dt);
     a.podium = damp(a.podium, range && range[0] <= PODIUM_FLOORS ? 1 : 0, 5, dt);
-    r.poolMat.emissiveIntensity = 0.12 + a.podium * 1.4 + a.dusk * 0.9;
-    r.crownMat.emissiveIntensity = a.crown * 1.1 + a.dusk * 0.55;
+    r.poolMat.emissiveIntensity = 0.12 + a.podium * 1.4 + Math.max(a.dusk * 0.9, night * 1.2);
+    r.crownMat.emissiveIntensity = a.crown * 1.1 + Math.max(a.dusk * 0.55, night * 0.9);
 
     if (crownRef.current) {
       const top = a.clad[N - 1];

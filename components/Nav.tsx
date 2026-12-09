@@ -1,3 +1,5 @@
+import ThemeToggle from "./ThemeToggle";
+
 const links = [
   ["Residences", "#residences"],
   ["Floor plans", "#floor-plans"],
@@ -22,12 +24,15 @@ export default function Nav() {
             </a>
           ))}
         </nav>
-        <a
+        <div className="flex items-center gap-3">
+          <ThemeToggle />
+          <a
           href="#register"
           className="rounded-full bg-ink px-5 py-2.5 text-sm text-sand transition hover:bg-gold"
         >
           Register interest
-        </a>
+          </a>
+        </div>
       </div>
     </header>
   );
