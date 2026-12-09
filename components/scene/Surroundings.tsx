@@ -15,6 +15,7 @@ import {
   type ContextStyle,
 } from "./textures";
 import { createDesert, palmCrownGeometry, palmTrunkGeometry, wind, withWindSway } from "./nature";
+import { theme } from "@/lib/theme";
 
 const damp = THREE.MathUtils.damp;
 
@@ -29,8 +30,8 @@ type Rect = { x: number; z: number; w: number; d: number };
 type Lot = Rect & { h: number; tint: string; style: 0 | 1 | 2 };
 
 const STOREY = 0.3;
-const TINTS = ["#f1e8d8", "#eadfcb", "#e2d4bd", "#efe4d2", "#d9cbb4", "#f3e6d0", "#e6dccb"];
-const GLASSY = ["#ffffff", "#f0f4f4", "#e6eceb"];
+const TINTS = ["#d8c4a2", "#cdb48f", "#e2d2b6", "#bfae96", "#c9b59a", "#a8998a", "#d4bd9b", "#b7a58c", "#9c9286"];
+const GLASSY = ["#d2d5d6", "#c3c9cc", "#b9c0c3"];
 const pick = <T,>(arr: T[], rand: () => number) => arr[Math.floor(rand() * arr.length)];
 
 function cityLayout() {
@@ -159,7 +160,7 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
   const rand = rng(99);
 
   // desert
-  g.fillStyle = "#e6d6ba";
+  g.fillStyle = "#dcc6a0";
   g.fillRect(0, 0, S, S);
   for (let i = 0; i < 26000; i++) {
     const v = rand() < 0.5 ? "rgba(160,130,90,0.08)" : "rgba(255,250,240,0.10)";
@@ -169,14 +170,14 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
 
   // city carpet = asphalt; blocks are painted on top so roads remain between them
   const city = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, 58 * k);
-  city.addColorStop(0, "#b9b2a7");
-  city.addColorStop(0.86, "#bcb5aa");
-  city.addColorStop(1, "rgba(188,181,170,0)");
+  city.addColorStop(0, "#5f5e5c");
+  city.addColorStop(0.86, "#666462");
+  city.addColorStop(1, "rgba(102,100,98,0)");
   g.fillStyle = city;
   g.fillRect(0, 0, S, S);
 
   // lane markings
-  g.strokeStyle = "rgba(250,247,240,0.55)";
+  g.strokeStyle = "rgba(236,232,224,0.6)";
   g.lineWidth = 1.2;
   g.setLineDash([6, 8]);
   for (let i = -11; i <= 10; i++) {
@@ -194,17 +195,17 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
 
   // blocks: kerb + sidewalk, then the lot surface
   for (const b of layout.blocks) {
-    g.fillStyle = "#efe8dc";
+    g.fillStyle = "#c9c0b1";
     g.fillRect(X(b.x - b.w / 2 - 0.12), Z(b.z - b.d / 2 - 0.12), (b.w + 0.24) * k, (b.d + 0.24) * k);
-    g.fillStyle = "#e3d8c5";
+    g.fillStyle = "#b9ab95";
     g.fillRect(X(b.x - b.w / 2 + 0.18), Z(b.z - b.d / 2 + 0.18), (b.w - 0.36) * k, (b.d - 0.36) * k);
   }
   // parks with tree canopies
   for (const p of layout.parks) {
-    g.fillStyle = "#b8bf92";
+    g.fillStyle = "#7f9858";
     g.fillRect(X(p.x - p.w / 2 + 0.18), Z(p.z - p.d / 2 + 0.18), (p.w - 0.36) * k, (p.d - 0.36) * k);
     for (let i = 0; i < 70; i++) {
-      g.fillStyle = rand() < 0.5 ? "#8f9c6a" : "#7f8d5c";
+      g.fillStyle = rand() < 0.5 ? "#566f3a" : "#4a6232";
       g.beginPath();
       g.arc(X(p.x + (rand() - 0.5) * (p.w - 0.6)), Z(p.z + (rand() - 0.5) * (p.d - 0.6)), 2 + rand() * 3.5, 0, Math.PI * 2);
       g.fill();
@@ -212,13 +213,13 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
   }
   // soft contact shadow under every building
   g.filter = "blur(3px)";
-  g.fillStyle = "rgba(90,72,50,0.28)";
+  g.fillStyle = "rgba(40,32,24,0.4)";
   for (const l of layout.lots) g.fillRect(X(l.x - l.w / 2 - 0.08), Z(l.z - l.d / 2 - 0.08), (l.w + 0.16) * k, (l.d + 0.16) * k);
   g.filter = "none";
 
   // Alora's plot: plaza paving, lawns and a drop-off loop
   const P = INNER / 2;
-  g.fillStyle = "#f0e9dd";
+  g.fillStyle = "#d9cdb9";
   g.fillRect(X(-P), Z(-P), INNER * k, INNER * k);
   g.strokeStyle = "rgba(170,150,120,0.18)";
   g.lineWidth = 1;
@@ -228,7 +229,7 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
     g.lineTo(X(x), Z(P));
     g.stroke();
   }
-  g.fillStyle = "#b4bd8d";
+  g.fillStyle = "#7f9858";
   for (const [x, z, r] of [
     [-1.5, -1.6, 0.45],
     [1.6, -1.65, 0.4],
@@ -246,7 +247,7 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
   g.stroke();
 
   // creek, with a paved promenade along both banks
-  g.fillStyle = "#efe7d9";
+  g.fillStyle = "#d3c6b1";
   g.fillRect(0, Z(CREEK.z0 - 1.2), S, (CREEK.z1 - CREEK.z0 + 2.4) * k);
   g.fillStyle = "#6f989b";
   g.fillRect(0, Z(CREEK.z0), S, (CREEK.z1 - CREEK.z0) * k);
@@ -254,6 +255,58 @@ function groundTexture(layout: ReturnType<typeof cityLayout>) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
+  return t;
+}
+
+/** Night only: sodium street lights along every road and lamps on the Creek promenade. */
+function streetLightTexture() {
+  const S = 1024;
+  const k = S / (2 * EXTENT);
+  const X = (x: number) => (x + EXTENT) * k;
+  const Z = (z: number) => (z + EXTENT) * k;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, S, S);
+  const R = 56;
+  // a soft glow down each road
+  g.strokeStyle = "rgba(255,170,80,0.45)";
+  g.lineWidth = 0.9 * k;
+  for (let i = -11; i <= 10; i++) {
+    const p = (i + 0.5) * PITCH;
+    if (Math.abs(p) > R) continue;
+    g.beginPath();
+    g.moveTo(X(p), Z(-R));
+    g.lineTo(X(p), Z(R));
+    g.moveTo(X(-R), Z(p));
+    g.lineTo(X(R), Z(p));
+    g.stroke();
+  }
+  // brighter pools under each lamp
+  g.fillStyle = "rgba(255,196,120,0.95)";
+  for (let i = -11; i <= 10; i++) {
+    const p = (i + 0.5) * PITCH;
+    for (let s = -R; s <= R; s += 1.3) {
+      for (const off of [-0.55, 0.55]) {
+        g.beginPath();
+        g.arc(X(p + off), Z(s), 0.16 * k, 0, Math.PI * 2);
+        g.arc(X(s), Z(p + off), 0.16 * k, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+  // promenade lamps on both banks of the Creek
+  g.fillStyle = "rgba(255,220,170,1)";
+  for (let s = -R; s <= R; s += 0.9) {
+    for (const z of [CREEK.z0 - 0.6, CREEK.z1 + 0.6]) {
+      g.beginPath();
+      g.arc(X(s), Z(z), 0.13 * k, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
@@ -310,7 +363,7 @@ export default function Surroundings({
               0.2 + rand() * 0.4,
               0.06 + rand() * 0.14,
               0.2 + rand() * 0.4,
-              "#d8d0c3"
+              "#9f998e"
             )
           );
       }
@@ -341,7 +394,15 @@ export default function Surroundings({
     ground.rotateX(-Math.PI / 2);
     const groundTex = groundTexture(layout);
     groundTex.wrapS = groundTex.wrapT = THREE.ClampToEdgeWrapping;
-    const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95 });
+    const lightsTex = streetLightTexture();
+    lightsTex.wrapS = lightsTex.wrapT = THREE.ClampToEdgeWrapping;
+    const groundMat = new THREE.MeshStandardMaterial({
+      map: groundTex,
+      roughness: 0.95,
+      emissiveMap: lightsTex,
+      emissive: "#ffffff",
+      emissiveIntensity: 0,
+    });
 
     // creek: runs out to the horizon through a channel carved in the dunes. It reflects the
     // captured sky (Fresnel makes it mirror-like at grazing angles) and wind wavelets break the
@@ -371,8 +432,8 @@ export default function Surroundings({
       normalScale: new THREE.Vector2(0.14, 0.14),
     });
     const quay = merge([
-      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z0, "#d6cdbf"),
-      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z1, "#d6cdbf"),
+      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z0, "#b9ae9c"),
+      box(2 * EXTENT, 0.05, 0.1, 0, 0.025, CREEK.z1, "#b9ae9c"),
     ]);
     const quayMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
 
@@ -423,7 +484,7 @@ export default function Surroundings({
 
     // traffic on the grid roads (never across the creek: there is no bridge here)
     const car = merge([box(0.12, 0.035, 0.058, 0, 0.0225, 0), box(0.065, 0.026, 0.05, -0.01, 0.052, 0)]);
-    const carMat = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.55 });
+    const carMat = new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.55, emissive: "#ffcf8a", emissiveIntensity: 0 });
     const crand = rng(41);
     const movers: Mover[] = [];
     for (let i = 0; i < 90; i++) {
@@ -435,7 +496,7 @@ export default function Surroundings({
       const [min, max] = axis === "z" ? (crand() < 0.6 ? [-34, CREEK.z0 - 1.4] : [CREEK.z1 + 1.4, 34]) : [-34, 34];
       movers.push({ axis, lane, dir, speed: 0.6 + crand() * 0.7, phase: crand() * 100, min, max });
     }
-    const carColors = ["#f4f4f2", "#d9dadb", "#2a2c2f", "#8d9093", "#f4f4f2", "#7a1f1f", "#1f3550"];
+    const carColors = ["#e9e9e6", "#c9cacb", "#1e2023", "#6f7276", "#e9e9e6", "#6e1c1c", "#1b2e46", "#2a2c2f"];
 
     return {
       layout,
@@ -444,6 +505,7 @@ export default function Surroundings({
       styles,
       ground,
       groundTex,
+      lightsTex,
       groundMat,
       water,
       waterNormal,
@@ -479,7 +541,7 @@ export default function Surroundings({
         st.map.dispose();
         st.emissive.dispose();
       });
-      [r.groundTex, r.waterNormal, r.sandNormal, r.frondTex, r.wakeMap].forEach((t) => t.dispose());
+      [r.groundTex, r.lightsTex, r.waterNormal, r.sandNormal, r.frondTex, r.wakeMap].forEach((t) => t.dispose());
     },
     [r]
   );
@@ -527,7 +589,12 @@ export default function Surroundings({
     r.waterNormal.offset.set(t * 0.03, t * 0.017);
     dusk.current = damp(dusk.current, getState().dusk, 3, dt);
     const d = dusk.current;
-    for (const m of r.buildingMats) m.emissiveIntensity = d * d * 1.25;
+    const n = theme.night;
+    // windows come on at sunset, and fully at night
+    for (const m of r.buildingMats) m.emissiveIntensity = Math.max(d * d * 1.25, n * 0.95);
+    r.groundMat.emissiveIntensity = n * 1.1;
+    r.carMat.emissiveIntensity = n * 0.9; // headlights and tail lights read as glowing cars from above
+    r.waterMat.envMapIntensity = (r.waterMat.userData.envBoost as number) * (1 - n * 0.35);
 
     const cars = carRef.current;
     if (cars) {

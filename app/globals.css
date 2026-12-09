@@ -13,8 +13,21 @@
   --font-sans: var(--font-manrope), system-ui, sans-serif;
 }
 
+/* Dark theme: the same palette at night. Utilities read these variables, so every
+   bg-sand / text-ink in the components flips without per-component dark: classes. */
+html.dark {
+  --color-sand: #13110f;
+  --color-dune: #231e18;
+  --color-clay: #8f6c45;
+  --color-gold: #d5a862;
+  --color-ink: #f1eadf;
+  --color-stone: #a99d8c;
+  --color-creek: #4f7f83;
+}
+
 html {
   background: var(--color-sand);
+  transition: background-color 0.6s ease, color 0.6s ease;
   color: var(--color-ink);
 }
 

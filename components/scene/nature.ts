@@ -81,7 +81,7 @@ export function createDesert(creek: { z0: number; z1: number }) {
   const uv = g.attributes.uv as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
 
-  const flat = new THREE.Color("#e2d0b0"); // matches the city ground's desert edge
+  const flat = new THREE.Color("#dcc6a0"); // matches the city ground's desert edge
   const sand = new THREE.Color("#dcbc8c");
   const crest = new THREE.Color("#efdcb8");
   const trough = new THREE.Color("#c39a68");
